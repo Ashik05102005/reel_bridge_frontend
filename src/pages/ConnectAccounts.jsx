@@ -1,179 +1,280 @@
-
-import { useState } from "react";
-
 import {
   Camera,
+  Check,
+  ExternalLink,
   PlayCircle,
-  CheckCircle2,
   Plug,
   ShieldCheck,
-  ExternalLink
+  Unplug,
 } from "lucide-react";
+import StatusBadge from "../components/StatusBadge";
+import { useReelBridge } from "../hooks/useReelBridge";
+import { formatDateTime } from "../utils/metadata";
 
 function ConnectAccounts() {
+  const { accounts, connectAccount, disconnectAccount, demoMode } =
+    useReelBridge();
 
-  const [instagramConnected, setInstagramConnected] = useState(false);
-  const [youtubeConnected, setYoutubeConnected] = useState(false);
+  const { instagram, youtube } = accounts;
 
   return (
     <div className="space-y-8">
-
-      {/* Heading */}
-      <div>
-        <h1 className="text-2xl font-bold">
-          Connect Accounts
-        </h1>
-
-        <p className="mt-2 text-sm text-zinc-400">
-          Connect your social media accounts to start migrating videos.
-        </p>
-      </div>
-
-      {/* Information */}
-      <div className="flex items-start gap-3 rounded-xl
-        border border-indigo-500/20 bg-indigo-500/10 p-4">
-
-        <ShieldCheck className="mt-1 text-indigo-400" size={22} />
-
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h3 className="font-medium text-indigo-300">
-            Secure account connection
-          </h3>
-
-          <p className="mt-1 text-sm text-zinc-400">
-            ReelBridge uses official platform authorization.
-            Your account passwords are never collected by this application.
+          <h1 className="text-2xl font-bold tracking-tight text-[#111111]">
+            Connect Accounts
+          </h1>
+          <p className="mt-1.5 text-sm text-[#737373]">
+            Connect eligible Instagram and YouTube accounts through official
+            platform authorization.
           </p>
         </div>
 
+        {demoMode && (
+          <StatusBadge
+            status="demo"
+            label="Demo Mode · Simulated OAuth"
+            className="self-start sm:self-auto"
+          />
+        )}
       </div>
 
-      {/* Account Cards */}
+      {/* Security & API Eligibility Banner */}
+      <div className="flex items-start gap-3.5 rounded-2xl border border-neutral-200 bg-white p-5">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-[#FAFAFA] text-[#111111]">
+          <ShieldCheck size={18} strokeWidth={1.75} />
+        </div>
+        <div>
+          <h3 className="text-sm font-semibold text-[#111111]">
+            Official API authorization only
+          </h3>
+          <p className="mt-1 text-xs leading-5 text-[#737373]">
+            ReelBridge uses the official Instagram Graph API (eligible
+            Creator/Business professional accounts) and Google YouTube Data API
+            v3 OAuth. Arbitrary profile scraping is never used, and account
+            passwords are never collected. In this frontend preview, connect
+            actions simulate OAuth state locally until the Django REST Framework
+            backend is linked.
+          </p>
+        </div>
+      </div>
+
+      {/* Platform Cards */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-
         {/* Instagram */}
-        <div className="rounded-xl border border-zinc-800
-          bg-zinc-900 p-6">
-
-          <div className="flex items-center justify-between">
-
-            <div className="flex h-14 w-14 items-center
-              justify-center rounded-xl bg-pink-500/10">
-              <Camera size={28} className="text-pink-500" />
+        <section className="flex flex-col rounded-2xl border border-neutral-200 bg-white p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-neutral-200 bg-[#FAFAFA] text-[#111111]">
+              <Camera size={22} strokeWidth={1.75} />
             </div>
-
-            {instagramConnected ? (
-              <span className="flex items-center gap-2 rounded-full
-                bg-green-500/10 px-3 py-1 text-xs text-green-400">
-                <CheckCircle2 size={14} />
-                Connected
-              </span>
-            ) : (
-              <span className="rounded-full bg-yellow-500/10
-                px-3 py-1 text-xs text-yellow-400">
-                Not connected
-              </span>
-            )}
-
+            <StatusBadge
+              status={instagram.connected ? "connected" : "disconnected"}
+            />
           </div>
 
-          <h2 className="mt-6 text-xl font-semibold">
+          <h2 className="mt-5 text-lg font-semibold text-[#111111]">
             Instagram
           </h2>
-
-          <p className="mt-2 text-sm leading-6 text-zinc-400">
-            Connect an eligible Instagram professional account
-            to retrieve supported videos and their metadata.
+          <p className="mt-1.5 text-sm leading-6 text-[#737373]">
+            Connect an eligible Instagram professional account to fetch Reels,
+            captions, hashtags, and media metadata.
           </p>
 
-          <div className="mt-6 border-t border-zinc-800 pt-5">
-
-            <button
-              onClick={() => setInstagramConnected(!instagramConnected)}
-              className="flex w-full items-center justify-center
-                gap-2 rounded-lg bg-indigo-600 px-4 py-3
-                text-sm font-medium hover:bg-indigo-500"
-            >
-              <Plug size={17} />
-              {instagramConnected ? "Disconnect (Demo)" : "Connect Instagram"}
-            </button>
-
+          <div className="mt-6 flex-1 space-y-3 rounded-xl border border-neutral-100 bg-[#FAFAFA] p-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[#737373]">Account Type</span>
+              <span className="font-medium text-[#111111]">
+                {instagram.accountType}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#737373]">Handle</span>
+              <span className="font-medium text-[#111111]">
+                {instagram.connected ? instagram.username : "—"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#737373]">Connected At</span>
+              <span className="font-medium text-[#111111]">
+                {instagram.connected
+                  ? formatDateTime(instagram.connectedAt)
+                  : "Not connected"}
+              </span>
+            </div>
+            <div className="border-t border-neutral-200 pt-3">
+              <span className="mb-2 block text-[11px] font-medium text-[#737373]">
+                Required API Permissions
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {instagram.scopes.map((scope) => (
+                  <span
+                    key={scope}
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-[11px] text-neutral-700"
+                  >
+                    <Check size={10} />
+                    {scope}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
 
-        </div>
+          <div className="mt-6 flex flex-wrap gap-3">
+            {instagram.connected ? (
+              <button
+                type="button"
+                onClick={() => disconnectAccount("instagram")}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm font-medium text-[#111111] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+              >
+                <Unplug size={16} />
+                Disconnect (Demo)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => connectAccount("instagram")}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
+              >
+                <Plug size={16} />
+                Connect Instagram (Demo)
+              </button>
+            )}
+          </div>
+        </section>
 
         {/* YouTube */}
-        <div className="rounded-xl border border-zinc-800
-          bg-zinc-900 p-6">
-
-          <div className="flex items-center justify-between">
-
-            <div className="flex h-14 w-14 items-center
-              justify-center rounded-xl bg-red-500/10">
-              <PlayCircle size={28} className="text-red-500" />
+        <section className="flex flex-col rounded-2xl border border-neutral-200 bg-white p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-neutral-200 bg-[#FAFAFA] text-[#111111]">
+              <PlayCircle size={22} strokeWidth={1.75} />
             </div>
-
-            {youtubeConnected ? (
-              <span className="flex items-center gap-2 rounded-full
-                bg-green-500/10 px-3 py-1 text-xs text-green-400">
-                <CheckCircle2 size={14} />
-                Connected
-              </span>
-            ) : (
-              <span className="rounded-full bg-yellow-500/10
-                px-3 py-1 text-xs text-yellow-400">
-                Not connected
-              </span>
-            )}
-
+            <StatusBadge
+              status={youtube.connected ? "connected" : "disconnected"}
+            />
           </div>
 
-          <h2 className="mt-6 text-xl font-semibold">
-            YouTube
-          </h2>
-
-          <p className="mt-2 text-sm leading-6 text-zinc-400">
-            Connect your Google account to upload videos
-            to your selected YouTube channel.
+          <h2 className="mt-5 text-lg font-semibold text-[#111111]">YouTube</h2>
+          <p className="mt-1.5 text-sm leading-6 text-[#737373]">
+            Connect your Google account via YouTube Data API v3 to upload videos
+            and Shorts directly to your target channel.
           </p>
 
-          <div className="mt-6 border-t border-zinc-800 pt-5">
-
-            <button
-              onClick={() => setYoutubeConnected(!youtubeConnected)}
-              className="flex w-full items-center justify-center
-                gap-2 rounded-lg bg-indigo-600 px-4 py-3
-                text-sm font-medium hover:bg-indigo-500"
-            >
-              <Plug size={17} />
-              {youtubeConnected ? "Disconnect (Demo)" : "Connect YouTube"}
-            </button>
-
+          <div className="mt-6 flex-1 space-y-3 rounded-xl border border-neutral-100 bg-[#FAFAFA] p-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[#737373]">Target Channel</span>
+              <span className="font-medium text-[#111111]">
+                {youtube.connected ? youtube.channelName : "—"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#737373]">Channel Handle</span>
+              <span className="font-medium text-[#111111]">
+                {youtube.connected ? youtube.channelHandle : "—"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#737373]">Connected At</span>
+              <span className="font-medium text-[#111111]">
+                {youtube.connected
+                  ? formatDateTime(youtube.connectedAt)
+                  : "Not connected"}
+              </span>
+            </div>
+            <div className="border-t border-neutral-200 pt-3">
+              <span className="mb-2 block text-[11px] font-medium text-[#737373]">
+                Required API Permissions
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {youtube.scopes.map((scope) => (
+                  <span
+                    key={scope}
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-[11px] text-neutral-700"
+                  >
+                    <Check size={10} />
+                    {scope}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
 
-        </div>
-
+          <div className="mt-6 flex flex-wrap gap-3">
+            {youtube.connected ? (
+              <button
+                type="button"
+                onClick={() => disconnectAccount("youtube")}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm font-medium text-[#111111] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+              >
+                <Unplug size={16} />
+                Disconnect (Demo)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => connectAccount("youtube")}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
+              >
+                <Plug size={16} />
+                Connect YouTube (Demo)
+              </button>
+            )}
+          </div>
+        </section>
       </div>
 
-      {/* Footer information */}
-      <div className="rounded-xl border border-zinc-800
-        bg-zinc-900/50 p-5">
-
-        <h3 className="font-semibold">
-          How account connections work
-        </h3>
-
-        <div className="mt-4 space-y-3 text-sm text-zinc-400">
-
-          <p>1. Click the Connect button for a platform.</p>
-          <p>2. Authorize ReelBridge through the official platform login.</p>
-          <p>3. Grant the required permissions.</p>
-          <p>4. Return to ReelBridge after successful authorization.</p>
-
+      {/* How It Works */}
+      <section className="rounded-2xl border border-neutral-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[#111111]">
+            How official account connections work
+          </h3>
+          <span className="inline-flex items-center gap-1 text-xs text-[#737373]">
+            OAuth 2.0 Flow
+            <ExternalLink size={12} />
+          </span>
         </div>
 
-      </div>
-
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              step: "01",
+              title: "Initiate Connection",
+              desc: "Click Connect to request an OAuth URL from the DRF backend.",
+            },
+            {
+              step: "02",
+              title: "Platform Sign-in",
+              desc: "Sign in directly with Meta or Google on their official screen.",
+            },
+            {
+              step: "03",
+              title: "Grant Scopes",
+              desc: "Approve read-only Reel access and YouTube upload permissions.",
+            },
+            {
+              step: "04",
+              title: "Start Automating",
+              desc: "Return to ReelBridge to enable Auto Sync or schedule Bulk Migration.",
+            },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className="rounded-xl border border-neutral-100 bg-[#FAFAFA] p-4"
+            >
+              <span className="text-xs font-semibold text-neutral-400">
+                {item.step}
+              </span>
+              <h4 className="mt-2 text-sm font-semibold text-[#111111]">
+                {item.title}
+              </h4>
+              <p className="mt-1 text-xs leading-5 text-[#737373]">
+                {item.desc}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
