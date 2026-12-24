@@ -3,12 +3,13 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, inline_serializer
+from kombu.exceptions import OperationalError
 from rest_framework import generics, serializers, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from kombu.exceptions import OperationalError
 
 from .models import (
     AutoSyncConfig, BulkJobStatus, BulkMigrationJob, ConnectedAccount, InstagramVideo,
@@ -32,13 +33,49 @@ class ResultsPagination(PageNumberPagination):
     max_page_size = 200
 
 
+_DetailResponse = inline_serializer(
+    name='DetailResponse',
+    fields={'detail': serializers.CharField()},
+)
+_QueuedResponse = inline_serializer(
+    name='QueuedResponse',
+    fields={'queued': serializers.IntegerField()},
+)
+_ScheduleItemSerializer = inline_serializer(
+    name='BulkScheduleItem',
+    fields={
+        'video_id': serializers.UUIDField(),
+        'day': serializers.IntegerField(),
+        'scheduled_at': serializers.DateTimeField(),
+    },
+)
+
+
 class AccountStatusView(UserAPIView):
+    @extend_schema(
+        tags=['Accounts'],
+        responses=inline_serializer(
+            name='AccountStatusResponse',
+            fields={'accounts': AccountSerializer(many=True)},
+        ),
+    )
     def get(self, request):
         accounts = ConnectedAccount.objects.filter(user=request.user).order_by('platform', 'display_name')
         return Response({'accounts': AccountSerializer(accounts, many=True).data})
 
 
 class AccountDisconnectView(UserAPIView):
+    @extend_schema(
+        tags=['Accounts'],
+        request=None,
+        responses=inline_serializer(
+            name='AccountDisconnectResponse',
+            fields={
+                'platform': serializers.CharField(),
+                'connected': serializers.BooleanField(),
+            },
+        ),
+    )
     @transaction.atomic
     def post(self, request, platform):
         if platform not in Platform.values:
@@ -57,14 +94,24 @@ class AccountDisconnectView(UserAPIView):
 
 
 class IntegrationPendingView(UserAPIView):
+    @extend_schema(tags=['Accounts'], request=None, responses={501: _DetailResponse})
     def post(self, request, **kwargs):
         return Response({'detail': 'Live platform integration is not implemented yet.'}, status=status.HTTP_501_NOT_IMPLEMENTED)
 
+    @extend_schema(tags=['Accounts'], responses={501: _DetailResponse})
     def get(self, request, **kwargs):
         return self.post(request, **kwargs)
 
 
 class MediaSyncView(UserAPIView):
+    @extend_schema(
+        tags=['Instagram Media'],
+        request=inline_serializer(
+            name='MediaSyncRequest',
+            fields={'account': serializers.UUIDField(required=False)},
+        ),
+        responses={202: _QueuedResponse, 503: _DetailResponse},
+    )
     def post(self, request):
         if not settings.REELBRIDGE_INSTAGRAM_CLIENT_FACTORY:
             return Response({'detail': 'Instagram client is not configured.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -84,6 +131,11 @@ class MediaSyncView(UserAPIView):
 
 
 class AutoSyncRunView(UserAPIView):
+    @extend_schema(
+        tags=['Auto Sync'],
+        request=None,
+        responses={202: _QueuedResponse, 503: _DetailResponse},
+    )
     def post(self, request):
         if not settings.REELBRIDGE_INSTAGRAM_CLIENT_FACTORY:
             return Response({'detail': 'Instagram client is not configured.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -96,6 +148,10 @@ class AutoSyncRunView(UserAPIView):
         return Response({'queued': len(ids)}, status=status.HTTP_202_ACCEPTED)
 
 
+@extend_schema(
+    tags=['Instagram Media'],
+    parameters=[OpenApiParameter('account', OpenApiTypes.UUID, OpenApiParameter.QUERY, required=False)],
+)
 class VideoListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = VideoSerializer
@@ -110,10 +166,12 @@ class VideoListView(generics.ListAPIView):
 
 
 class AutoSyncListView(UserAPIView):
+    @extend_schema(tags=['Auto Sync'], responses=AutoSyncSerializer(many=True))
     def get(self, request):
         configs = AutoSyncConfig.objects.filter(instagram_account__user=request.user).order_by('-updated_at')
         return Response(AutoSyncSerializer(configs, many=True, context={'request': request}).data)
 
+    @extend_schema(tags=['Auto Sync'], request=AutoSyncSerializer, responses={201: AutoSyncSerializer})
     def post(self, request):
         serializer = AutoSyncSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
@@ -125,6 +183,7 @@ class AutoSyncListView(UserAPIView):
 
 
 class AutoSyncDetailView(UserAPIView):
+    @extend_schema(tags=['Auto Sync'], request=AutoSyncSerializer, responses=AutoSyncSerializer)
     def patch(self, request, pk):
         instance = get_object_or_404(AutoSyncConfig, pk=pk, instagram_account__user=request.user)
         serializer = AutoSyncSerializer(instance, data=request.data, partial=True, context={'request': request})
@@ -137,6 +196,14 @@ class AutoSyncDetailView(UserAPIView):
 
 
 class AutoSyncToggleView(UserAPIView):
+    @extend_schema(
+        tags=['Auto Sync'],
+        request=inline_serializer(
+            name='AutoSyncToggleRequest',
+            fields={'enabled': serializers.BooleanField()},
+        ),
+        responses=AutoSyncSerializer,
+    )
     def post(self, request, pk):
         instance = get_object_or_404(AutoSyncConfig, pk=pk, instagram_account__user=request.user)
         serializer = serializers.BooleanField()
@@ -158,6 +225,11 @@ class BulkListView(generics.ListAPIView):
     def get_queryset(self):
         return BulkMigrationJob.objects.filter(instagram_account__user=self.request.user).order_by('-created_at')
 
+    @extend_schema(tags=['Bulk Migration'])
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
+    @extend_schema(tags=['Bulk Migration'], request=BulkRequestSerializer, responses={201: BulkJobSerializer})
     def post(self, request):
         serializer = BulkRequestSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
@@ -169,6 +241,14 @@ class BulkListView(generics.ListAPIView):
 
 
 class BulkPreviewView(UserAPIView):
+    @extend_schema(
+        tags=['Bulk Migration'],
+        request=BulkRequestSerializer,
+        responses=inline_serializer(
+            name='BulkPreviewResponse',
+            fields={'schedule': serializers.ListSerializer(child=_ScheduleItemSerializer)},
+        ),
+    )
     def post(self, request):
         serializer = BulkRequestSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
@@ -178,6 +258,7 @@ class BulkPreviewView(UserAPIView):
 
 
 class BulkActiveView(UserAPIView):
+    @extend_schema(tags=['Bulk Migration'], responses=BulkJobSerializer(many=True))
     def get(self, request):
         jobs = BulkMigrationJob.objects.filter(
             instagram_account__user=request.user,
@@ -187,6 +268,7 @@ class BulkActiveView(UserAPIView):
 
 
 class BulkActionView(UserAPIView):
+    @extend_schema(tags=['Bulk Migration'], request=None, responses=BulkJobSerializer)
     def post(self, request, pk, action):
         job = get_object_or_404(BulkMigrationJob, pk=pk, instagram_account__user=request.user)
         if action == 'resume' and not (job.instagram_account.connected and job.youtube_account.connected):
@@ -194,6 +276,18 @@ class BulkActionView(UserAPIView):
         return Response(BulkJobSerializer(change_bulk_status(job, action)).data)
 
 
+@extend_schema(
+    tags=['Migrations'],
+    parameters=[
+        OpenApiParameter(
+            'status',
+            OpenApiTypes.STR,
+            OpenApiParameter.QUERY,
+            required=False,
+            enum=UploadStatus.values,
+        )
+    ],
+)
 class HistoryView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = MigrationItemSerializer
@@ -209,6 +303,7 @@ class HistoryView(generics.ListAPIView):
 
 
 class RetryView(UserAPIView):
+    @extend_schema(tags=['Migrations'], request=None, responses=MigrationItemSerializer)
     def post(self, request, pk):
         item = get_object_or_404(MigrationItem, pk=pk, youtube_account__user=request.user)
         if not item.youtube_account.connected or not item.video.account.connected:
@@ -217,8 +312,43 @@ class RetryView(UserAPIView):
 
 
 class DashboardView(UserAPIView):
+    @extend_schema(
+        tags=['Dashboard'],
+        responses=inline_serializer(
+            name='DashboardResponse',
+            fields={
+                'videos': serializers.IntegerField(),
+                'uploads': serializers.DictField(child=serializers.IntegerField()),
+            },
+        ),
+    )
     def get(self, request):
         videos = InstagramVideo.objects.filter(account__user=request.user)
         items = MigrationItem.objects.filter(youtube_account__user=request.user)
         counts = items.aggregate(**{value: Count('id', filter=Q(status=value)) for value in UploadStatus.values})
         return Response({'videos': videos.count(), 'uploads': counts})
+
+
+class CurrentUserView(UserAPIView):
+    @extend_schema(
+        tags=['Auth'],
+        responses=inline_serializer(
+            name='CurrentUserResponse',
+            fields={
+                'id': serializers.IntegerField(),
+                'username': serializers.CharField(),
+                'email': serializers.EmailField(allow_blank=True),
+                'first_name': serializers.CharField(allow_blank=True),
+                'last_name': serializers.CharField(allow_blank=True),
+            },
+        ),
+    )
+    def get(self, request):
+        user = request.user
+        return Response({
+            'id': user.id,
+            'username': user.username,
+            'email': user.email,
+            'first_name': user.first_name,
+            'last_name': user.last_name,
+        })

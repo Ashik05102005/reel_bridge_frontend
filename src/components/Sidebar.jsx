@@ -2,6 +2,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import {
   History,
   LayoutDashboard,
+  LogOut,
   Plug,
   Repeat2,
   Settings,
@@ -30,7 +31,7 @@ const preferenceMenu = [
 
 function Sidebar({ mobileOpen, onClose }) {
   const location = useLocation();
-  const { settings, demoMode } = useReelBridge();
+  const { settings, demoMode, isAuthenticated, logout } = useReelBridge();
 
   const initials = (settings.displayName || "Admin User")
     .split(" ")
@@ -143,16 +144,29 @@ function Sidebar({ mobileOpen, onClose }) {
 
       {/* Footer Profile */}
       <div className="border-t border-neutral-200 p-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-[#FAFAFA] text-xs font-semibold text-[#111111]">
-            {initials}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-[#FAFAFA] text-xs font-semibold text-[#111111]">
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-[#111111]">
+                {settings.displayName}
+              </p>
+              <p className="truncate text-xs text-[#737373]">{settings.email}</p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-[#111111]">
-              {settings.displayName}
-            </p>
-            <p className="truncate text-xs text-[#737373]">{settings.email}</p>
-          </div>
+          {!demoMode && isAuthenticated && (
+            <button
+              type="button"
+              onClick={logout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-[#111111]"
+            >
+              <LogOut size={16} />
+            </button>
+          )}
         </div>
       </div>
     </div>

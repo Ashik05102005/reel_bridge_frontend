@@ -14,7 +14,21 @@ No video file or video bytes are stored in these models. The worker removes temp
 
 ## REST API
 
-The following routes use the current Django user. They operate on records already in the database.
+The following routes use the current Django user (authenticated via JWT Bearer token or Django session). They operate on records already in the database.
+
+### Authentication & API Docs
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| POST | `/api/auth/token/` | Obtain JWT access and refresh tokens |
+| POST | `/api/auth/token/refresh/` | Refresh an access token |
+| GET | `/api/schema/` | Download the OpenAPI 3 schema (`drf-spectacular`) |
+| GET | `/api/docs/` | Interactive Swagger UI |
+| GET | `/api/redoc/` | ReDoc API documentation |
+
+Copy `backend/.env.example` to `backend/.env` to configure `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, database credentials, and `CELERY_BROKER_URL` automatically. Never commit `backend/.env`.
+
+### Bridge Endpoints
 
 | Method | Route | Purpose |
 | --- | --- | --- |

@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from .models import (
     AutoSyncConfig, BulkMigrationJob, ConnectedAccount, InstagramVideo,
-    MigrationItem, Platform,
+    MigrationItem, Platform, Privacy,
 )
 
 
@@ -41,9 +41,11 @@ def validate_timezone(value):
 class AccountPairMixin:
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        user = self.context['request'].user
-        self.fields['instagram_account'].queryset = account_queryset(user, Platform.INSTAGRAM)
-        self.fields['youtube_account'].queryset = account_queryset(user, Platform.YOUTUBE)
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if user is not None:
+            self.fields['instagram_account'].queryset = account_queryset(user, Platform.INSTAGRAM)
+            self.fields['youtube_account'].queryset = account_queryset(user, Platform.YOUTUBE)
 
 
 class AutoSyncSerializer(AccountPairMixin, serializers.ModelSerializer):
@@ -102,7 +104,7 @@ class BulkRequestSerializer(AccountPairMixin, serializers.Serializer):
     daily_limit = serializers.IntegerField(min_value=1)
     starts_at = serializers.DateTimeField()
     timezone = serializers.CharField(default='UTC', validators=[validate_timezone])
-    privacy = serializers.ChoiceField(choices=['public', 'unlisted', 'private'], default='private')
+    privacy = serializers.ChoiceField(choices=Privacy.choices, default=Privacy.PRIVATE)
 
     def validate_video_ids(self, value):
         if len(value) != len(set(value)):

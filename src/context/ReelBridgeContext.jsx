@@ -12,13 +12,26 @@ import {
 } from "../data/mockVideos";
 import {
   accountsApi,
+  authApi,
   autoSyncApi,
   bulkMigrationApi,
+  clearAuthTokens,
+  getStoredTokens,
   historyApi,
   IS_DEMO_MODE,
   mediaApi,
+  saveAuthTokens,
+  setAuthExpiredHandler,
   settingsApi,
 } from "../services/api";
+import {
+  mapAccountsFromApi,
+  mapAutoSyncFromApi,
+  mapBulkJobFromApi,
+  mapHistoryItemFromApi,
+  mapVideoFromApi,
+} from "../utils/apiMappers";
+import { zonedDateTimeToIso } from "../utils/timeZone";
 import {
   computeNextSyncIso,
   generateMigrationSchedule,
@@ -100,6 +113,15 @@ function buildDefaultState() {
 }
 
 function loadInitialState() {
+  if (!IS_DEMO_MODE) {
+    const defaults = buildDefaultState();
+    return {
+      ...defaults,
+      videos: [],
+      history: [],
+      autoSync: { ...defaults.autoSync, id: null, enabled: false, detectedCount: 0, uploadedCount: 0, waitingCount: 0, activity: [] },
+    };
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return buildDefaultState();
@@ -133,6 +155,10 @@ export function ReelBridgeProvider({ children }) {
   const [toast, setToast] = useState(null);
   const [isRefreshingMedia, setIsRefreshingMedia] = useState(false);
   const [isRunningSync, setIsRunningSync] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(() =>
+    IS_DEMO_MODE ? true : Boolean(getStoredTokens().access)
+  );
+  const [isLoadingData, setIsLoadingData] = useState(false);
   const bulkStarting = useRef(false);
   const latestState = useRef(state);
   useEffect(() => {
@@ -149,8 +175,9 @@ export function ReelBridgeProvider({ children }) {
     return () => clearInterval(timer);
   }, []);
 
-  // Persist frontend demo state across refreshes
+  // Persist frontend demo state across refreshes (demo mode only)
   useEffect(() => {
+    if (!IS_DEMO_MODE) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -162,6 +189,84 @@ export function ReelBridgeProvider({ children }) {
     setToast({ id: Date.now(), message, tone });
   }, []);
 
+  const syncFromBackend = useCallback(async () => {
+    if (IS_DEMO_MODE) return;
+    setIsLoadingData(true);
+    try {
+      const [meRes, accountsRes, mediaRes, autoRes, bulkRes, historyRes] = await Promise.all([
+        authApi.me(),
+        accountsApi.getStatus(),
+        mediaApi.listInstagramMedia(),
+        autoSyncApi.getConfig(),
+        bulkMigrationApi.getActive(),
+        historyApi.list(),
+      ]);
+
+      const rawHistory = historyRes.data?.results || [];
+      const migratedIds = new Set(
+        rawHistory.filter((item) => item.status === "uploaded").map((item) => item.video)
+      );
+      const rawVideos = mediaRes.data?.results || [];
+      const mappedVideos = rawVideos.map((v) => mapVideoFromApi(v, migratedIds));
+      const videoMap = new Map(mappedVideos.map((v) => [v.id, v]));
+      const mappedHistory = rawHistory.map((item) => mapHistoryItemFromApi(item, videoMap));
+      const autoConfigs = Array.isArray(autoRes.data) ? autoRes.data : [];
+      const activeJobs = Array.isArray(bulkRes.data) ? bulkRes.data : [];
+      const me = meRes.data;
+
+      setState((prev) => ({
+        ...prev,
+        accounts: mapAccountsFromApi(accountsRes.data?.accounts || [], prev.accounts),
+        videos: mappedVideos,
+        history: mappedHistory,
+        autoSync: mapAutoSyncFromApi(autoConfigs[0], prev.autoSync),
+        bulkMigration: mapBulkJobFromApi(activeJobs[0], prev.bulkMigration),
+        settings: {
+          ...prev.settings,
+          displayName: [me?.first_name, me?.last_name].filter(Boolean).join(" ") || me?.username || prev.settings.displayName,
+          email: me?.email || prev.settings.email,
+        },
+      }));
+    } catch (error) {
+      showToast(error.message || "Failed to load data from backend.", "warning");
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (IS_DEMO_MODE) return undefined;
+    setAuthExpiredHandler(() => {
+      setIsAuthenticated(false);
+      showToast("Session expired. Please sign in again.", "warning");
+    });
+    return () => setAuthExpiredHandler(null);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (IS_DEMO_MODE || !isAuthenticated) return undefined;
+    const timer = setTimeout(() => {
+      syncFromBackend();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isAuthenticated, syncFromBackend]);
+
+  const login = useCallback(async (username, password) => {
+    const response = await authApi.login(username, password);
+    if (!IS_DEMO_MODE) {
+      saveAuthTokens(response.data);
+      setIsAuthenticated(true);
+    }
+    showToast("Signed in successfully.", "success");
+  }, [showToast]);
+
+  const logout = useCallback(() => {
+    clearAuthTokens();
+    setIsAuthenticated(false);
+    setState(loadInitialState());
+    showToast("Signed out.");
+  }, [showToast]);
+
   useEffect(() => {
     if (!toast) return undefined;
     const timer = setTimeout(() => setToast(null), 3600);
@@ -171,6 +276,20 @@ export function ReelBridgeProvider({ children }) {
   // Accounts
   const connectAccount = useCallback(
     async (platform) => {
+      const label = platform === "instagram" ? "Instagram" : "YouTube";
+      if (!IS_DEMO_MODE) {
+        try {
+          const response = await accountsApi.getAuthorizationUrl(platform);
+          if (response.data?.url) {
+            window.location.href = response.data.url;
+          } else {
+            showToast(response.data?.detail || `${label} authorization is not configured yet.`, "warning");
+          }
+        } catch (error) {
+          showToast(error.message || `${label} authorization failed.`, "warning");
+        }
+        return;
+      }
       await accountsApi.getAuthorizationUrl(platform);
       setState((prev) => ({
         ...prev,
@@ -183,7 +302,6 @@ export function ReelBridgeProvider({ children }) {
           },
         },
       }));
-      const label = platform === "instagram" ? "Instagram" : "YouTube";
       showToast(`${label} connected (Demo Mode — no real OAuth token stored).`, "success");
     },
     [showToast]
@@ -191,6 +309,17 @@ export function ReelBridgeProvider({ children }) {
 
   const disconnectAccount = useCallback(
     async (platform) => {
+      const label = platform === "instagram" ? "Instagram" : "YouTube";
+      if (!IS_DEMO_MODE) {
+        try {
+          await accountsApi.disconnect(platform);
+          await syncFromBackend();
+          showToast(`${label} disconnected.`);
+        } catch (error) {
+          showToast(error.message || `Failed to disconnect ${label}.`, "warning");
+        }
+        return;
+      }
       await accountsApi.disconnect(platform);
       setState((prev) => ({
         ...prev,
@@ -208,22 +337,29 @@ export function ReelBridgeProvider({ children }) {
             : prev.autoSync,
         demoClock: configureDemoClock(prev.demoClock, false, Date.now()),
       }));
-      const label = platform === "instagram" ? "Instagram" : "YouTube";
       showToast(`${label} disconnected (Demo Mode).`);
     },
-    [showToast]
+    [showToast, syncFromBackend]
   );
 
   // Media
   const refreshMedia = useCallback(async () => {
     setIsRefreshingMedia(true);
     try {
+      if (!IS_DEMO_MODE) {
+        await mediaApi.syncInstagramMedia(latestState.current.accounts.instagram.id);
+        await syncFromBackend();
+        showToast("Media sync queued on backend.", "success");
+        return;
+      }
       await mediaApi.syncInstagramMedia();
       showToast("Media list refreshed (Demo data — official API requires backend).", "success");
+    } catch (error) {
+      showToast(error.message || "Unable to refresh Instagram media.", "warning");
     } finally {
       setIsRefreshingMedia(false);
     }
-  }, [showToast]);
+  }, [showToast, syncFromBackend]);
 
   const toggleVideoSelection = useCallback((videoId) => {
     setState((prev) => {
@@ -260,7 +396,34 @@ export function ReelBridgeProvider({ children }) {
 
   // Feature A: Auto Sync
   const updateAutoSync = useCallback(async (patch) => {
-    await autoSyncApi.updateConfig(patch);
+    if (!IS_DEMO_MODE) {
+      const current = latestState.current;
+      const payload = {};
+      if (patch.mode !== undefined) payload.scheduled = patch.mode === "scheduled";
+      if (patch.intervalMinutes !== undefined) payload.interval_minutes = patch.intervalMinutes;
+      if (patch.scheduleTime !== undefined) payload.schedule_time = `${patch.scheduleTime}:00`;
+      if (patch.defaultPrivacy !== undefined) payload.privacy = patch.defaultPrivacy;
+      try {
+        if (current.autoSync.id) {
+          await autoSyncApi.updateConfig(current.autoSync.id, payload);
+        } else if (current.accounts.instagram.id && current.accounts.youtube.id) {
+          await autoSyncApi.createConfig({
+            instagram_account: current.accounts.instagram.id,
+            youtube_account: current.accounts.youtube.id,
+            timezone: current.settings.timezone,
+            ...payload,
+          });
+        } else {
+          showToast("Connect both accounts before configuring Auto Sync.", "warning");
+          return;
+        }
+        await syncFromBackend();
+      } catch (error) {
+        showToast(error.message || "Failed to update Auto Sync settings.", "warning");
+      }
+      return;
+    }
+    await autoSyncApi.updateConfig(state.autoSync.id || "demo-autosync", patch);
     setState((prev) => {
       const merged = { ...prev.autoSync, ...patch };
       const demoClock = merged.enabled && patch.intervalMinutes
@@ -270,7 +433,7 @@ export function ReelBridgeProvider({ children }) {
         ? new Date(demoClock.nextPollAt).toISOString() : null;
       return { ...prev, autoSync: merged, demoClock };
     });
-  }, []);
+  }, [state.autoSync.id, showToast, syncFromBackend]);
 
   const toggleAutoSync = useCallback(
     async (nextEnabled) => {
@@ -278,7 +441,31 @@ export function ReelBridgeProvider({ children }) {
         showToast("Connect both Instagram and YouTube before enabling Auto Sync.", "warning");
         return false;
       }
-      await autoSyncApi.setEnabled(nextEnabled);
+      if (!IS_DEMO_MODE) {
+        try {
+          if (state.autoSync.id) {
+            await autoSyncApi.setEnabled(state.autoSync.id, nextEnabled);
+          } else {
+            await autoSyncApi.createConfig({
+              instagram_account: state.accounts.instagram.id,
+              youtube_account: state.accounts.youtube.id,
+              enabled: nextEnabled,
+              scheduled: state.autoSync.mode === "scheduled",
+              interval_minutes: state.autoSync.intervalMinutes,
+              schedule_time: `${state.autoSync.scheduleTime}:00`,
+              timezone: state.settings.timezone,
+              privacy: state.autoSync.defaultPrivacy,
+            });
+          }
+          await syncFromBackend();
+          showToast(nextEnabled ? "Auto Sync enabled." : "Auto Sync turned off.", nextEnabled ? "success" : "neutral");
+          return true;
+        } catch (error) {
+          showToast(error.message || "Failed to toggle Auto Sync.", "warning");
+          return false;
+        }
+      }
+      await autoSyncApi.setEnabled(state.autoSync.id || "demo-autosync", nextEnabled);
       setState((prev) => {
         const now = new Date().toISOString();
         const demoClock = configureDemoClock(prev.demoClock, nextEnabled, Date.now(), prev.autoSync.intervalMinutes);
@@ -310,7 +497,7 @@ export function ReelBridgeProvider({ children }) {
       );
       return true;
     },
-    [state.accounts.instagram.connected, state.accounts.youtube.connected, showToast]
+    [state.accounts.instagram.connected, state.accounts.instagram.id, state.accounts.youtube.connected, state.accounts.youtube.id, state.autoSync.defaultPrivacy, state.autoSync.id, state.autoSync.intervalMinutes, state.autoSync.mode, state.autoSync.scheduleTime, state.settings.timezone, showToast, syncFromBackend]
   );
 
   const runAutoSyncNow = useCallback(async () => {
@@ -321,13 +508,20 @@ export function ReelBridgeProvider({ children }) {
     setIsRunningSync(true);
     try {
       await autoSyncApi.triggerNow();
+      if (!IS_DEMO_MODE) {
+        await syncFromBackend();
+        showToast("Auto Sync check queued on backend.", "success");
+        return;
+      }
       const now = Date.now();
       setState((prev) => checkDemoAutoSync(prev, now));
       showToast("Demo sync check completed. New Reels were added if available.", "success");
+    } catch (error) {
+      showToast(error.message || "Failed to queue Auto Sync check.", "warning");
     } finally {
       setIsRunningSync(false);
     }
-  }, [state.autoSync.enabled, showToast]);
+  }, [state.autoSync.enabled, showToast, syncFromBackend]);
 
   const simulatePublish = useCallback(() => {
     if (!state.accounts.instagram.connected) {
@@ -359,6 +553,28 @@ export function ReelBridgeProvider({ children }) {
       if (!latestState.current.accounts.instagram.connected || !latestState.current.accounts.youtube.connected) {
         showToast("Connect both demo accounts before starting a bulk migration.", "warning");
         return false;
+      }
+      if (!IS_DEMO_MODE) {
+        try {
+          const current = latestState.current;
+          const startsAt = zonedDateTimeToIso(startDate, uploadTime, current.settings.timezone)
+            || new Date().toISOString();
+          await bulkMigrationApi.createJob({
+            instagram_account: current.accounts.instagram.id,
+            youtube_account: current.accounts.youtube.id,
+            video_ids: videosToMigrate.map((v) => v.id),
+            daily_limit: dailyLimit,
+            starts_at: startsAt,
+            timezone: current.settings.timezone,
+            privacy,
+          });
+          await syncFromBackend();
+          showToast("Bulk migration job created on backend.", "success");
+          return true;
+        } catch (error) {
+          showToast(error.message || "Failed to create bulk migration job.", "warning");
+          return false;
+        }
       }
       bulkStarting.current = true;
       try {
@@ -434,19 +650,39 @@ export function ReelBridgeProvider({ children }) {
         bulkStarting.current = false;
       }
     },
-    [showToast, state.bulkMigration.status]
+    [showToast, state.bulkMigration.status, syncFromBackend]
   );
 
   const pauseBulkMigration = useCallback(async () => {
+    if (!IS_DEMO_MODE) {
+      try {
+        await bulkMigrationApi.pauseJob(state.bulkMigration.jobId);
+        await syncFromBackend();
+        showToast("Bulk migration paused.");
+      } catch (error) {
+        showToast(error.message || "Failed to pause job.", "warning");
+      }
+      return;
+    }
     await bulkMigrationApi.pauseJob(state.bulkMigration.jobId);
     setState((prev) => ({
       ...prev,
       bulkMigration: { ...prev.bulkMigration, status: "paused" },
     }));
     showToast("Bulk migration paused.");
-  }, [state.bulkMigration.jobId, showToast]);
+  }, [state.bulkMigration.jobId, showToast, syncFromBackend]);
 
   const resumeBulkMigration = useCallback(async () => {
+    if (!IS_DEMO_MODE) {
+      try {
+        await bulkMigrationApi.resumeJob(state.bulkMigration.jobId);
+        await syncFromBackend();
+        showToast("Bulk migration resumed.", "success");
+      } catch (error) {
+        showToast(error.message || "Failed to resume job.", "warning");
+      }
+      return;
+    }
     await bulkMigrationApi.resumeJob(state.bulkMigration.jobId);
     setState((prev) => ({
       ...prev,
@@ -455,9 +691,19 @@ export function ReelBridgeProvider({ children }) {
         ? { ...item, demoUpdatedAt: Date.now() } : item),
     }));
     showToast("Bulk migration resumed.", "success");
-  }, [state.bulkMigration.jobId, showToast]);
+  }, [state.bulkMigration.jobId, showToast, syncFromBackend]);
 
   const cancelBulkMigration = useCallback(async () => {
+    if (!IS_DEMO_MODE) {
+      try {
+        await bulkMigrationApi.cancelJob(state.bulkMigration.jobId);
+        await syncFromBackend();
+        showToast("Bulk migration cancelled.", "warning");
+      } catch (error) {
+        showToast(error.message || "Failed to cancel job.", "warning");
+      }
+      return;
+    }
     await bulkMigrationApi.cancelJob(state.bulkMigration.jobId);
     setState((prev) => ({
       ...prev,
@@ -468,7 +714,7 @@ export function ReelBridgeProvider({ children }) {
       history: cancelBulkQueue(prev.history, prev.bulkMigration.jobId),
     }));
     showToast("Bulk migration cancelled.", "warning");
-  }, [state.bulkMigration.jobId, showToast]);
+  }, [state.bulkMigration.jobId, showToast, syncFromBackend]);
 
   const advanceBulkMigrationDemoDay = useCallback(() => {
     setState((prev) => {
@@ -498,11 +744,21 @@ export function ReelBridgeProvider({ children }) {
   // History retry
   const retryHistoryItem = useCallback(
     async (itemId) => {
+      if (!IS_DEMO_MODE) {
+        try {
+          await historyApi.retry(itemId);
+          await syncFromBackend();
+          showToast("Item re-queued for migration.", "success");
+        } catch (error) {
+          showToast(error.message || "Failed to retry migration item.", "warning");
+        }
+        return;
+      }
       await historyApi.retry(itemId);
       setState((prev) => retryDemoUpload(prev, itemId, Date.now()));
       showToast("Item re-queued for migration (Demo Mode).", "success");
     },
-    [showToast]
+    [showToast, syncFromBackend]
   );
 
   // Settings
@@ -560,6 +816,11 @@ export function ReelBridgeProvider({ children }) {
       ...state,
       autoSync,
       demoMode: IS_DEMO_MODE,
+      isAuthenticated,
+      isLoadingData,
+      login,
+      logout,
+      syncFromBackend,
       metrics,
       toast,
       isRefreshingMedia,
@@ -590,6 +851,11 @@ export function ReelBridgeProvider({ children }) {
     [
       state,
       autoSync,
+      isAuthenticated,
+      isLoadingData,
+      login,
+      logout,
+      syncFromBackend,
       metrics,
       toast,
       isRefreshingMedia,
