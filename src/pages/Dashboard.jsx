@@ -11,8 +11,6 @@ function DashboardLayout({ children }) {
       {/* Main Content */}
       <div className="ml-64">
 
-        <Navbar />
-
         <main className="p-8">
           {children}
         </main>
