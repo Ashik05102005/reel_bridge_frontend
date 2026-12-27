@@ -31,7 +31,7 @@ const preferenceMenu = [
 
 function Sidebar({ mobileOpen, onClose }) {
   const location = useLocation();
-  const { settings, demoMode, isAuthenticated, logout } = useReelBridge();
+  const { settings, isAuthenticated, logout } = useReelBridge();
 
   const initials = (settings.displayName || "Admin User")
     .split(" ")
@@ -131,15 +131,6 @@ function Sidebar({ mobileOpen, onClose }) {
             );
           })}
         </nav>
-
-        {demoMode && (
-          <div className="mx-1 mt-8 rounded-xl border border-neutral-200 bg-[#FAFAFA] p-3.5">
-            <p className="text-xs font-semibold text-[#111111]">Demo Mode</p>
-            <p className="mt-1 text-[11px] leading-4 text-[#737373]">
-              Simulated frontend data. Connect the DRF + Celery backend for live uploads.
-            </p>
-          </div>
-        )}
       </div>
 
       {/* Footer Profile */}
@@ -156,7 +147,7 @@ function Sidebar({ mobileOpen, onClose }) {
               <p className="truncate text-xs text-[#737373]">{settings.email}</p>
             </div>
           </div>
-          {!demoMode && isAuthenticated && (
+          {isAuthenticated && (
             <button
               type="button"
               onClick={logout}

@@ -4,6 +4,8 @@ import {
   History,
   RotateCcw,
   Search,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import StatusBadge from "../components/StatusBadge";
 import { useReelBridge } from "../hooks/useReelBridge";
@@ -18,13 +20,19 @@ const STATUS_TABS = [
   { key: "cancelled", label: "Cancelled" },
 ];
 
-function MobileHistoryCard({ item, onRetry, timeZone }) {
+function MobileHistoryCard({ item, onRetry, onRemove, onUpload, uploadingId, confirmingId, setConfirmingId, removingId, timeZone }) {
+  const isConfirming = confirmingId === item.id;
+  const isRemoving = removingId === item.id;
+  const isUploading = uploadingId === item.id;
+
   return (
     <article className="space-y-3 border-b border-neutral-100 p-4 last:border-b-0">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="break-words text-sm font-semibold text-[#111111]">{item.title}</h3>
-          <p className="mt-1 text-xs text-[#737373]">{item.source} · {item.type} · {item.duration}</p>
+          <p className="mt-1 text-xs text-[#737373]">
+            {item.source} · {item.type}{item.duration ? ` · ${item.duration}` : ""}
+          </p>
         </div>
         <StatusBadge status={item.status} />
       </div>
@@ -35,24 +43,97 @@ function MobileHistoryCard({ item, onRetry, timeZone }) {
         </div>
       </div>
       {item.scheduledAt && <p className="text-xs text-[#737373]">Scheduled {formatDateTime(item.scheduledAt, timeZone)}</p>}
+      {item.status === "pending" && (
+        <p className="text-[11px] font-medium text-[#737373]">
+          {item.staged ? "Video staged · ready for upload" : "Auto-fetches from Instagram API (or upload .mp4)"}
+        </p>
+      )}
       {item.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{item.error}</p>}
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-[#737373]">{formatDateTime(item.timestamp)}</span>
-        {item.status === "failed" && (
+        {item.status === "failed" ? (
           <button type="button" onClick={() => onRetry(item.id)} className="inline-flex items-center gap-1.5 rounded-lg bg-[#111111] px-3 py-1.5 text-xs font-medium text-white">
             <RotateCcw size={12} /> Retry
           </button>
-        )}
+        ) : item.status === "pending" ? (
+          isConfirming ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmingId(null)}
+                className="rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111111]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isRemoving}
+                onClick={() => onRemove(item.id)}
+                className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+              >
+                {isRemoving ? "Removing..." : "Confirm"}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111111]">
+                <Upload size={12} />
+                {isUploading ? "Uploading..." : item.staged ? "Replace .mp4" : "Upload .mp4"}
+                <input
+                  type="file"
+                  accept=".mp4,.mov,.webm,.m4v,video/*"
+                  disabled={isUploading}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    onUpload(item.id, file);
+                  }}
+                  className="hidden"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setConfirmingId(item.id)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111111] hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+              >
+                <Trash2 size={12} /> Remove
+              </button>
+            </div>
+          )
+        ) : null}
       </div>
     </article>
   );
 }
 
 function MigrationHistory() {
-  const { history, retryHistoryItem, demoMode, settings } = useReelBridge();
+  const { history, retryHistoryItem, removeHistoryItem, uploadHistoryVideo, settings } = useReelBridge();
   const [statusFilter, setStatusFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [confirmingId, setConfirmingId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+  const [uploadingId, setUploadingId] = useState(null);
+
+  const handleRemove = async (itemId) => {
+    setRemovingId(itemId);
+    try {
+      await removeHistoryItem(itemId);
+      setConfirmingId(null);
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  const handleFileUpload = async (itemId, file) => {
+    if (!file) return;
+    setUploadingId(itemId);
+    try {
+      await uploadHistoryVideo(itemId, file);
+    } finally {
+      setUploadingId(null);
+    }
+  };
 
   const counts = useMemo(() => {
     const map = {
@@ -94,7 +175,6 @@ function MigrationHistory() {
             <h1 className="text-2xl font-bold tracking-tight text-[#111111]">
               Migration History
             </h1>
-            {demoMode && <StatusBadge status="demo" label="Simulated Queue" />}
           </div>
           <p className="mt-1.5 text-sm text-[#737373]">
             Track uploaded, processing, pending, and failed migrations across
@@ -176,7 +256,20 @@ function MigrationHistory() {
         ) : (
           <>
           <div className="md:hidden">
-            {filtered.map((item) => <MobileHistoryCard key={item.id} item={item} onRetry={retryHistoryItem} timeZone={settings.timezone} />)}
+            {filtered.map((item) => (
+              <MobileHistoryCard
+                key={item.id}
+                item={item}
+                onRetry={retryHistoryItem}
+                onRemove={handleRemove}
+                onUpload={handleFileUpload}
+                uploadingId={uploadingId}
+                confirmingId={confirmingId}
+                setConfirmingId={setConfirmingId}
+                removingId={removingId}
+                timeZone={settings.timezone}
+              />
+            ))}
           </div>
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[760px] text-left">
@@ -198,12 +291,18 @@ function MigrationHistory() {
                         {item.title}
                       </p>
                       <p className="mt-1 max-w-sm text-xs text-[#737373]">
-                        {item.type} · {item.duration} · Privacy:{" "}
+                        {item.type}{item.duration ? ` · ${item.duration}` : ""} · Privacy:{" "}
                         <span className="capitalize">{item.privacy}</span>
                       </p>
                       {item.scheduledAt && (
                         <p className="mt-1 text-xs text-[#737373]">
-                          Scheduled {formatDateTime(item.scheduledAt, settings.timezone)} · Day {item.batchDay}
+                          Scheduled {formatDateTime(item.scheduledAt, settings.timezone)}
+                          {item.batchDay ? ` · Day ${item.batchDay}` : ""}
+                        </p>
+                      )}
+                      {item.status === "pending" && (
+                        <p className="mt-1 text-[11px] font-medium text-[#737373]">
+                          {item.staged ? "Video staged · ready for upload" : "Auto-fetches from Instagram API (or upload .mp4)"}
                         </p>
                       )}
                       {item.tags && item.tags.length > 0 && (
@@ -275,6 +374,52 @@ function MigrationHistory() {
                           <RotateCcw size={12} />
                           Retry
                         </button>
+                      ) : item.status === "pending" ? (
+                        confirmingId === item.id ? (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmingId(null)}
+                              className="rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111111] hover:bg-neutral-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={removingId === item.id}
+                              onClick={() => handleRemove(item.id)}
+                              className="rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {removingId === item.id ? "Removing..." : "Confirm"}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#111111] transition-colors hover:bg-neutral-50">
+                              <Upload size={12} />
+                              {uploadingId === item.id ? "Uploading..." : item.staged ? "Replace .mp4" : "Upload .mp4"}
+                              <input
+                                type="file"
+                                accept=".mp4,.mov,.webm,.m4v,video/*"
+                                disabled={uploadingId === item.id}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = "";
+                                  handleFileUpload(item.id, file);
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmingId(item.id)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111111] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 size={12} />
+                              Remove
+                            </button>
+                          </div>
+                        )
                       ) : item.status === "cancelled" ? (
                         <span className="text-xs font-medium text-[#737373]">Cancelled</span>
                       ) : item.status === "uploaded" ? (
@@ -283,7 +428,7 @@ function MigrationHistory() {
                         </span>
                       ) : (
                         <span className="text-xs text-neutral-400">
-                          Queued
+                          Processing
                         </span>
                       )}
                     </td>

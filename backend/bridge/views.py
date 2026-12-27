@@ -1,25 +1,31 @@
+from urllib.parse import urlencode
+
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema, inline_serializer
 from kombu.exceptions import OperationalError
 from rest_framework import generics, serializers, status
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
     AutoSyncConfig, BulkJobStatus, BulkMigrationJob, ConnectedAccount, InstagramVideo,
-    MigrationItem, Platform, UploadStatus,
+    MigrationItem, Platform, UploadStatus, UserSettings,
 )
+from .oauth import OAuthConfigurationError, OAuthFlowError, build_auth_url, complete_oauth
 from .serializers import (
     AccountSerializer, AutoSyncSerializer, BulkJobSerializer, BulkRequestSerializer,
-    MigrationItemSerializer, VideoSerializer,
+    MigrationItemSerializer, UserSettingsSerializer, VideoSerializer,
 )
-from .services import bulk_schedule, change_bulk_status, create_bulk_job, retry_item
+from .services import bulk_schedule, change_bulk_status, create_bulk_job, remove_pending_item, retry_item
+from .staging import stage_video_from_upload
 from .tasks import run_auto_sync, sync_media
 
 
@@ -82,7 +88,14 @@ class AccountDisconnectView(UserAPIView):
             raise serializers.ValidationError({'platform': 'Unknown platform.'})
         accounts = ConnectedAccount.objects.filter(user=request.user, platform=platform, connected=True)
         ids = list(accounts.values_list('pk', flat=True))
-        accounts.update(connected=False, updated_at=timezone.now())
+        accounts.update(
+            connected=False,
+            access_token_encrypted='',
+            refresh_token_encrypted='',
+            token_expires_at=None,
+            scopes=[],
+            updated_at=timezone.now(),
+        )
         AutoSyncConfig.objects.filter(Q(instagram_account_id__in=ids) | Q(youtube_account_id__in=ids)).update(
             enabled=False, updated_at=timezone.now(),
         )
@@ -93,14 +106,67 @@ class AccountDisconnectView(UserAPIView):
         return Response({'platform': platform, 'connected': False})
 
 
-class IntegrationPendingView(UserAPIView):
-    @extend_schema(tags=['Accounts'], request=None, responses={501: _DetailResponse})
-    def post(self, request, **kwargs):
-        return Response({'detail': 'Live platform integration is not implemented yet.'}, status=status.HTTP_501_NOT_IMPLEMENTED)
+class OAuthUrlView(UserAPIView):
+    @extend_schema(
+        tags=['Accounts'],
+        responses={
+            200: inline_serializer(
+                name='OAuthUrlResponse',
+                fields={
+                    'platform': serializers.CharField(),
+                    'url': serializers.URLField(),
+                },
+            ),
+            400: _DetailResponse,
+            503: _DetailResponse,
+        },
+    )
+    def get(self, request, platform):
+        if platform not in Platform.values:
+            return Response({'detail': 'Unknown platform.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            url = build_auth_url(request.user, platform)
+        except OAuthConfigurationError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({'platform': platform, 'url': url})
 
-    @extend_schema(tags=['Accounts'], responses={501: _DetailResponse})
-    def get(self, request, **kwargs):
-        return self.post(request, **kwargs)
+    @extend_schema(tags=['Accounts'], request=None, responses={200: _DetailResponse, 503: _DetailResponse})
+    def post(self, request, platform):
+        return self.get(request, platform)
+
+
+class OAuthCallbackView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @extend_schema(
+        tags=['Accounts'],
+        parameters=[
+            OpenApiParameter('code', OpenApiTypes.STR, OpenApiParameter.QUERY, required=False),
+            OpenApiParameter('state', OpenApiTypes.STR, OpenApiParameter.QUERY, required=False),
+            OpenApiParameter('error', OpenApiTypes.STR, OpenApiParameter.QUERY, required=False),
+        ],
+        responses={302: None},
+    )
+    def get(self, request, platform):
+        frontend_redirect = f"{settings.FRONTEND_URL}/connect-accounts"
+        if platform not in Platform.values:
+            return HttpResponseRedirect(f"{frontend_redirect}?{urlencode({'error': 'Unsupported platform.'})}")
+
+        provider_error = request.query_params.get('error')
+        if provider_error:
+            return HttpResponseRedirect(f"{frontend_redirect}?{urlencode({'error': f'{platform} authorization cancelled.'})}")
+
+        try:
+            complete_oauth(
+                platform,
+                request.query_params.get('code', ''),
+                request.query_params.get('state', ''),
+            )
+        except (OAuthConfigurationError, OAuthFlowError) as exc:
+            return HttpResponseRedirect(f"{frontend_redirect}?{urlencode({'error': str(exc)})}")
+
+        return HttpResponseRedirect(f"{frontend_redirect}?{urlencode({'connected': platform})}")
 
 
 class MediaSyncView(UserAPIView):
@@ -311,6 +377,39 @@ class RetryView(UserAPIView):
         return Response(MigrationItemSerializer(retry_item(item)).data)
 
 
+class MigrationItemDeleteView(UserAPIView):
+    @extend_schema(tags=['Migrations'], responses={204: None, 400: _DetailResponse})
+    def delete(self, request, pk):
+        item = get_object_or_404(MigrationItem, pk=pk, youtube_account__user=request.user)
+        remove_pending_item(item)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MigrationVideoUploadView(UserAPIView):
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        tags=['Migrations'],
+        request={
+            'multipart/form-data': inline_serializer(
+                name='VideoUploadRequest',
+                fields={'file': serializers.FileField()},
+            )
+        },
+        responses={200: MigrationItemSerializer, 400: _DetailResponse},
+    )
+    def post(self, request, pk):
+        item = get_object_or_404(MigrationItem, pk=pk, youtube_account__user=request.user)
+        uploaded = request.FILES.get('file')
+        if not uploaded:
+            raise serializers.ValidationError({'file': 'Attach an MP4, MOV, WebM, or M4V video file.'})
+        try:
+            updated = stage_video_from_upload(item.pk, uploaded)
+        except ValueError as exc:
+            raise serializers.ValidationError({'file': str(exc)})
+        return Response(MigrationItemSerializer(updated).data)
+
+
 class DashboardView(UserAPIView):
     @extend_schema(
         tags=['Dashboard'],
@@ -352,3 +451,18 @@ class CurrentUserView(UserAPIView):
             'first_name': user.first_name,
             'last_name': user.last_name,
         })
+
+
+class UserSettingsView(UserAPIView):
+    @extend_schema(tags=['Settings'], responses=UserSettingsSerializer)
+    def get(self, request):
+        instance, _ = UserSettings.objects.get_or_create(user=request.user)
+        return Response(UserSettingsSerializer(instance).data)
+
+    @extend_schema(tags=['Settings'], request=UserSettingsSerializer, responses=UserSettingsSerializer)
+    def patch(self, request):
+        instance, _ = UserSettings.objects.get_or_create(user=request.user)
+        serializer = UserSettingsSerializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)

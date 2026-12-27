@@ -64,11 +64,6 @@ const STATUS_STYLES = {
     classes: "border-red-200 bg-red-50 text-red-700",
     dot: "bg-red-500",
   },
-  demo: {
-    label: "Demo Mode",
-    classes: "border-neutral-200 bg-white text-neutral-700",
-    dot: "bg-neutral-400",
-  },
 };
 
 function StatusBadge({ status = "idle", label, className = "", showDot = true }) {

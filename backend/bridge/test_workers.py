@@ -176,3 +176,27 @@ class WorkerTests(TestCase):
         auto_item = MigrationItem.objects.get(video=new)
         stage_video(auto_item.pk, self.source)
         self.assertIsNone(claim_upload(auto_item.pk))
+
+    @patch('bridge.worker.upload_youtube_file', return_value={'id': 'yt-auto-id'})
+    @patch('bridge.worker.download_instagram_media')
+    @patch('bridge.worker.platform_client')
+    def test_auto_fetches_instagram_media_when_unstaged_and_cleans_up(self, factory, download, upload):
+        def fake_download(account, client, external_id, destination_dir):
+            destination_dir.mkdir(parents=True, exist_ok=True)
+            target = destination_dir / 'source.mp4'
+            target.write_bytes(b'remote ig reel bytes')
+            return target
+
+        download.side_effect = fake_download
+        yt_client = Mock()
+        yt_client.videos.return_value.list.return_value.execute.return_value = {
+            'items': [{'processingDetails': {'processingStatus': 'succeeded'}}],
+        }
+        factory.side_effect = [Mock(), yt_client]
+
+        self.assertEqual(process_upload(self.item.pk), 'submitted')
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, UploadStatus.UPLOADED)
+        self.assertEqual(self.item.youtube_video_id, 'yt-auto-id')
+        self.assertIsNone(staged_file(self.item.pk))
+        self.assertIsNone(self.item.staged_at)

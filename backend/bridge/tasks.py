@@ -51,7 +51,7 @@ def dispatch_migrations():
                     item.staged_at = timezone.now()
             except (ValueError, OSError) as exc:
                 logger.warning('Could not stage migration %s (%s).', item.pk, type(exc).__name__)
-        if item.staged_at:
+        if item.staged_at or settings.REELBRIDGE_INSTAGRAM_CLIENT_FACTORY:
             process_migration.delay(str(item.pk))
     waiting = MigrationItem.objects.filter(status=UploadStatus.PROCESSING).exclude(youtube_video_id='')
     for item_id in waiting.values_list('pk', flat=True):

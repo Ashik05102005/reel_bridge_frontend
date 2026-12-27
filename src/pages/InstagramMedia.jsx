@@ -9,7 +9,6 @@ import {
   Video,
   X,
 } from "lucide-react";
-import StatusBadge from "../components/StatusBadge";
 import VideoCard from "../components/VideoCard";
 import { useReelBridge } from "../hooks/useReelBridge";
 
@@ -24,7 +23,6 @@ function InstagramMedia() {
     clearSelectedVideos,
     refreshMedia,
     isRefreshingMedia,
-    demoMode,
   } = useReelBridge();
 
   const [search, setSearch] = useState(location.state?.initialSearch || "");
@@ -78,7 +76,6 @@ function InstagramMedia() {
             <h1 className="text-2xl font-bold tracking-tight text-[#111111]">
               Instagram Media
             </h1>
-            {demoMode && <StatusBadge status="demo" label="Sample Metadata" />}
           </div>
           <p className="mt-1.5 text-sm text-[#737373]">
             Select eligible Instagram Reels and videos to migrate. Original
@@ -204,10 +201,12 @@ function InstagramMedia() {
             <Video size={22} />
           </div>
           <h3 className="mt-4 text-base font-semibold text-[#111111]">
-            No videos match your filter
+            {videos.length === 0 ? "No Instagram media imported yet" : "No videos match your filter"}
           </h3>
           <p className="mt-1 text-sm text-[#737373]">
-            Try clearing your search term or selecting a different media type.
+            {videos.length === 0
+              ? "Connect your Instagram account and refresh media, or import metadata via the backend CLI."
+              : "Try clearing your search term or selecting a different media type."}
           </p>
         </div>
       )}

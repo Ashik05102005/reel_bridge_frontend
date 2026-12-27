@@ -19,7 +19,8 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load local environment variables from backend/.env if present (never overrides shell env)
+# Load local environment variables (backend/.env.local takes priority over backend/.env; shell env wins)
+load_dotenv(BASE_DIR / '.env.local')
 load_dotenv(BASE_DIR / '.env')
 
 
@@ -171,6 +172,9 @@ SPECTACULAR_SETTINGS = {
     ),
     'VERSION': '0.1.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    'ENUM_NAME_OVERRIDES': {
+        'PrivacyEnum': 'bridge.models.Privacy',
+    },
 }
 
 
@@ -196,6 +200,26 @@ _video_library = os.environ.get('REELBRIDGE_LOCAL_VIDEO_LIBRARY', '')
 REELBRIDGE_LOCAL_VIDEO_LIBRARY = Path(_video_library) if _video_library else None
 REELBRIDGE_YOUTUBE_CLIENT_FACTORY = os.environ.get('REELBRIDGE_YOUTUBE_CLIENT_FACTORY', '')
 REELBRIDGE_INSTAGRAM_CLIENT_FACTORY = os.environ.get('REELBRIDGE_INSTAGRAM_CLIENT_FACTORY', '')
+
+# OAuth 2.0 & encrypted token storage
+REELBRIDGE_TOKEN_ENCRYPTION_KEY = os.environ.get('REELBRIDGE_TOKEN_ENCRYPTION_KEY', '')
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '')
+GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '')
+YOUTUBE_REDIRECT_URI = os.environ.get(
+    'YOUTUBE_REDIRECT_URI',
+    'http://127.0.0.1:8000/api/accounts/youtube/callback/',
+)
+
+META_APP_ID = os.environ.get('META_APP_ID', '')
+META_APP_SECRET = os.environ.get('META_APP_SECRET', '')
+META_LOGIN_CONFIG_ID = os.environ.get('META_LOGIN_CONFIG_ID', '')
+META_GRAPH_VERSION = os.environ.get('META_GRAPH_VERSION', 'v22.0')
+INSTAGRAM_REDIRECT_URI = os.environ.get(
+    'INSTAGRAM_REDIRECT_URI',
+    'http://127.0.0.1:8000/api/accounts/instagram/callback/',
+)
 CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
 CELERY_TIMEZONE = 'UTC'
 CELERY_BEAT_SCHEDULE = {

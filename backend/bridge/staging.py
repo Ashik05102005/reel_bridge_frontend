@@ -64,6 +64,48 @@ def stage_video(item_id, source_path):
     return item
 
 
+def stage_video_from_upload(item_id, uploaded_file, max_bytes=500 * 1024 * 1024):
+    """Stage a user-uploaded video file for a pending migration item."""
+    suffix = Path(getattr(uploaded_file, 'name', '') or '').suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise ValueError('Upload an MP4, MOV, WebM, or M4V video file.')
+    if getattr(uploaded_file, 'size', 0) > max_bytes:
+        raise ValueError('Uploaded video exceeds the maximum allowed file size.')
+
+    item = MigrationItem.objects.get(pk=item_id)
+    directory = staging_directory(item.pk)
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        written = 0
+        with NamedTemporaryFile(dir=directory, suffix='.part', delete=False) as output:
+            temporary = Path(output.name)
+            for chunk in uploaded_file.chunks():
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ValueError('Uploaded video exceeds the maximum allowed file size.')
+                output.write(chunk)
+        if written == 0:
+            raise ValueError('Uploaded video file is empty.')
+        with transaction.atomic():
+            item = MigrationItem.objects.select_for_update().get(pk=item.pk)
+            if item.status != UploadStatus.PENDING:
+                raise ValueError('Only pending items can have a video uploaded.')
+            existing = staged_file(item.pk)
+            if existing:
+                existing.unlink(missing_ok=True)
+            target = directory / f'source{suffix}'
+            os.replace(temporary, target)
+            temporary = None
+            item.staged_at = timezone.now()
+            item.error = ''
+            item.save(update_fields=['staged_at', 'error', 'updated_at'])
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+    return item
+
+
 def cleanup_staged_video(item_id):
     with transaction.atomic():
         item = MigrationItem.objects.select_for_update().get(pk=item_id)

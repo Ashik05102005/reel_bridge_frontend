@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Bell, Menu, Search } from "lucide-react";
 import { useReelBridge } from "../hooks/useReelBridge";
 import { formatDateTime } from "../utils/metadata";
-import StatusBadge from "./StatusBadge";
 
 const PAGE_META = {
   "/": {
@@ -39,7 +38,7 @@ const PAGE_META = {
 function Navbar({ onOpenSidebar }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { accounts, autoSync, metrics, notifications = [], demoMode } = useReelBridge();
+  const { accounts, autoSync, metrics, notifications = [] } = useReelBridge();
   const [searchQuery, setSearchQuery] = useState("");
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -91,10 +90,6 @@ function Navbar({ onOpenSidebar }) {
           />
         </form>
 
-        {demoMode && (
-          <StatusBadge status="demo" className="hidden sm:inline-flex" />
-        )}
-
         {/* Notifications popover */}
         <div className="relative">
           <button
@@ -130,16 +125,22 @@ function Navbar({ onOpenSidebar }) {
                   </Link>
                 </div>
                 <div className="max-h-72 divide-y divide-neutral-100 overflow-y-auto">
-                  {recentNotifications.map((item) => (
-                    <div key={item.id} className="px-4 py-3">
-                      <p className="text-xs leading-5 text-[#111111]">
-                        {item.message}
-                      </p>
-                      <p className="mt-1 text-[11px] text-[#737373]">
-                        {formatDateTime(item.timestamp)}
-                      </p>
+                  {recentNotifications.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-[#737373]">
+                      No recent activity yet.
                     </div>
-                  ))}
+                  ) : (
+                    recentNotifications.map((item) => (
+                      <div key={item.id} className="px-4 py-3">
+                        <p className="text-xs leading-5 text-[#111111]">
+                          {item.message}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[#737373]">
+                          {formatDateTime(item.timestamp)}
+                        </p>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </>

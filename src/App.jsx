@@ -11,9 +11,9 @@ import Settings from "./pages/Settings";
 import StartMigration from "./pages/StartMigration";
 
 function AppRoutes() {
-  const { demoMode, isAuthenticated } = useReelBridge();
+  const { isAuthenticated } = useReelBridge();
 
-  if (!demoMode && !isAuthenticated) {
+  if (!isAuthenticated) {
     return <Login />;
   }
 

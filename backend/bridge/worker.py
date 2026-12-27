@@ -9,9 +9,9 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 
 from .models import AutoSyncConfig, BulkJobStatus, BulkMigrationJob, MigrationItem, MigrationSource, UploadStatus
-from .platform_clients import upload_youtube_file
+from .platform_clients import download_instagram_media, upload_youtube_file
 from .platform_data import youtube_resource
-from .staging import cleanup_staged_video, staged_file
+from .staging import cleanup_staged_video, staged_file, staging_directory
 
 logger = logging.getLogger(__name__)
 
@@ -23,14 +23,15 @@ def platform_client(factory_path, account):
 
 
 @transaction.atomic
-def claim_upload(item_id):
+def claim_upload(item_id, allow_remote_fetch=False):
     info = MigrationItem.objects.filter(pk=item_id).values('bulk_job_id').first()
     if not info:
         return None
     job = BulkMigrationJob.objects.select_for_update().filter(pk=info['bulk_job_id']).first() if info['bulk_job_id'] else None
     item = MigrationItem.objects.select_for_update().select_related('video__account', 'youtube_account').get(pk=item_id)
     now = timezone.now()
-    if (item.status != UploadStatus.PENDING or not item.staged_at or not staged_file(item.pk) or
+    has_staged_file = bool(item.staged_at and staged_file(item.pk))
+    if (item.status != UploadStatus.PENDING or (not has_staged_file and not allow_remote_fetch) or
             (item.scheduled_at and item.scheduled_at > now) or not item.youtube_account.connected or
             not item.video.account.connected or (job and job.status != BulkJobStatus.RUNNING)):
         return None
@@ -82,10 +83,34 @@ def mark_processing_result(item_id, status, error=''):
 def process_upload(item_id):
     if not settings.REELBRIDGE_YOUTUBE_CLIENT_FACTORY:
         return 'not_configured'
-    item = claim_upload(item_id)
+    allow_remote = bool(settings.REELBRIDGE_INSTAGRAM_CLIENT_FACTORY)
+    item = claim_upload(item_id, allow_remote_fetch=allow_remote)
     if not item:
         return 'skipped'
     path = staged_file(item.pk)
+    if not path and allow_remote:
+        try:
+            ig_client = platform_client(settings.REELBRIDGE_INSTAGRAM_CLIENT_FACTORY, item.video.account)
+            path = download_instagram_media(
+                item.video.account,
+                ig_client,
+                item.video.external_id,
+                staging_directory(item.pk),
+            )
+            MigrationItem.objects.filter(pk=item.pk, status=UploadStatus.PROCESSING).update(
+                staged_at=timezone.now(),
+                progress=10,
+                worker_heartbeat_at=timezone.now(),
+                updated_at=timezone.now(),
+            )
+        except Exception as exc:
+            logger.warning('Could not fetch Instagram media for %s (%s): %s', item.pk, type(exc).__name__, exc)
+            mark_processing_result(
+                item.pk,
+                UploadStatus.FAILED,
+                f'Could not fetch video from Instagram API ({str(exc)[:180]}). You can upload the .mp4 manually in Migration History.',
+            )
+            return 'failed'
     try:
         client = platform_client(settings.REELBRIDGE_YOUTUBE_CLIENT_FACTORY, item.youtube_account)
         resource = youtube_resource(item.title, item.description, item.tags, item.privacy)
@@ -113,6 +138,7 @@ def process_upload(item_id):
             youtube_video_id=response['id'], progress=99, worker_heartbeat_at=timezone.now(), updated_at=timezone.now(),
         )
     except Exception as exc:
+        logger.warning('YouTube upload interrupted or failed for %s (%s): %s', item.pk, type(exc).__name__, exc)
         mark_processing_result(item.pk, UploadStatus.REVIEW,
                                f'Upload outcome needs review ({type(exc).__name__}). Check YouTube before retrying.')
         return 'review'

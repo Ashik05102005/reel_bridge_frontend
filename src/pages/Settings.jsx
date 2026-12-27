@@ -1,17 +1,21 @@
 import { useState } from "react";
-import { RotateCcw, Save, Server } from "lucide-react";
-import StatusBadge from "../components/StatusBadge";
+import { Save, Server } from "lucide-react";
 import ToggleSwitch from "../components/ToggleSwitch";
 import { useReelBridge } from "../hooks/useReelBridge";
 import { API_BASE_URL } from "../services/api";
 import { isValidTimeZone } from "../utils/timeZone";
 
 function Settings() {
-  const { settings, updateSettings, resetDemoData, demoMode } = useReelBridge();
+  const { settings, updateSettings } = useReelBridge();
   const [form, setForm] = useState(settings);
+  const [prevSettings, setPrevSettings] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
-  const [confirmReset, setConfirmReset] = useState(false);
+
+  if (settings !== prevSettings) {
+    setPrevSettings(settings);
+    setForm(settings);
+  }
 
   const handleChange = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -47,8 +51,6 @@ function Settings() {
             synchronization defaults, and account preferences.
           </p>
         </div>
-
-        {demoMode && <StatusBadge status="demo" label="Local Preferences" />}
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
@@ -308,29 +310,7 @@ function Settings() {
               </code>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setConfirmReset(true)}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-xs font-medium text-[#111111] hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-          >
-            <RotateCcw size={14} />
-            Reset Demo Data
-          </button>
         </div>
-        {confirmReset && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4">
-            <p className="text-sm text-red-800">Reset all local demo accounts, selections, settings, and migration history?</p>
-            <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => setConfirmReset(false)} className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs font-medium">Cancel</button>
-              <button type="button" onClick={() => {
-                setForm(resetDemoData());
-                setFormError("");
-                setConfirmReset(false);
-              }} className="rounded-lg bg-red-700 px-3 py-2 text-xs font-medium text-white">Confirm Reset</button>
-            </div>
-          </div>
-        )}
       </section>
     </div>
   );

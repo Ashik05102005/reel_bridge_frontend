@@ -27,11 +27,21 @@ class ConnectedAccount(TimestampedModel):
     external_id = models.CharField(max_length=255)
     display_name = models.CharField(max_length=255, blank=True)
     connected = models.BooleanField(default=True)
+    access_token_encrypted = models.TextField(blank=True)
+    refresh_token_encrypted = models.TextField(blank=True)
+    token_expires_at = models.DateTimeField(null=True, blank=True)
+    scopes = models.JSONField(default=list, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=['user', 'platform', 'external_id'], name='unique_user_platform_account'),
         ]
+
+    def clear_tokens(self):
+        self.access_token_encrypted = ''
+        self.refresh_token_encrypted = ''
+        self.token_expires_at = None
+        self.scopes = []
 
 
 def account_for(account_id, platform, field, errors):
@@ -144,6 +154,29 @@ class UploadStatus(models.TextChoices):
 class MigrationSource(models.TextChoices):
     AUTO_SYNC = 'auto_sync', 'Auto Sync'
     BULK = 'bulk', 'Bulk Migration'
+
+
+class SyncMode(models.TextChoices):
+    IMMEDIATE = 'immediate', 'Immediate'
+    SCHEDULED = 'scheduled', 'Scheduled'
+
+
+class UserSettings(TimestampedModel):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='reelbridge_settings',
+    )
+    default_privacy = models.CharField(max_length=20, choices=Privacy.choices, default=Privacy.UNLISTED)
+    preserve_caption = models.BooleanField(default=True)
+    auto_extract_hashtags = models.BooleanField(default=True)
+    append_shorts_tag = models.BooleanField(default=True)
+    require_rights_confirmation = models.BooleanField(default=True)
+    sync_interval_minutes = models.PositiveIntegerField(default=60)
+    default_sync_mode = models.CharField(max_length=20, choices=SyncMode.choices, default=SyncMode.SCHEDULED)
+    timezone = models.CharField(max_length=100, default='UTC')
+    notify_on_failure = models.BooleanField(default=True)
+    notify_on_batch_complete = models.BooleanField(default=True)
 
 
 class MigrationItem(TimestampedModel):

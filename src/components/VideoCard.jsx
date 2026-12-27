@@ -1,12 +1,15 @@
-import { Check, Clock, Eye, Hash, Play, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { Check, Clock, ExternalLink, Eye, Hash, Play, Sparkles } from "lucide-react";
 import { deriveTitleFromCaption, extractHashtags } from "../utils/metadata";
 
 function VideoCard({ video, selected, onSelect }) {
+  const [imageError, setImageError] = useState(false);
   const hasOriginalTitle = Boolean(video.title && video.title.trim());
   const displayTitle = hasOriginalTitle
     ? video.title
     : deriveTitleFromCaption(video.caption, `Instagram ${video.type}`);
   const hashtags = extractHashtags(video.caption);
+  const showThumbnail = Boolean(video.thumbnailUrl) && !imageError;
 
   return (
     <div
@@ -25,33 +28,50 @@ function VideoCard({ video, selected, onSelect }) {
           : "border-neutral-200 hover:border-neutral-300"
       }`}
     >
-      {/* Minimalist editorial thumbnail preview */}
+      {/* Thumbnail preview */}
       <div className="relative flex h-48 items-center justify-center overflow-hidden border-b border-neutral-100 bg-[#F4F4F5]">
-        {/* Subtle geometric frame pattern (no loud gradients) */}
-        <div
-          className="pointer-events-none absolute inset-0 opacity-40"
-          style={{
-            backgroundImage:
-              "radial-gradient(#d4d4d8 1px, transparent 1px)",
-            backgroundSize: "16px 16px",
-          }}
-        />
-
-        {/* Center aspect-ratio preview frame */}
-        <div
-          className={`relative z-10 flex items-center justify-center rounded-xl border border-neutral-200 bg-white/95 shadow-xs transition-transform duration-200 group-hover:scale-[1.03] ${
-            video.type === "Reel" ? "h-36 w-22" : "h-24 w-40"
-          }`}
-        >
-          <div className="flex flex-col items-center gap-1.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#111111] text-white">
-              <Play size={14} className="ml-0.5" fill="currentColor" />
+        {showThumbnail ? (
+          <>
+            <img
+              src={video.thumbnailUrl}
+              alt={displayTitle}
+              referrerPolicy="no-referrer"
+              onError={() => setImageError(true)}
+              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-black/15" />
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-xs">
+                <Play size={15} className="ml-0.5" fill="currentColor" />
+              </div>
             </div>
-            <span className="text-[10px] font-medium tracking-wide text-[#737373]">
-              {video.aspectRatio || (video.type === "Reel" ? "9:16" : "16:9")}
-            </span>
-          </div>
-        </div>
+          </>
+        ) : (
+          <>
+            <div
+              className="pointer-events-none absolute inset-0 opacity-40"
+              style={{
+                backgroundImage:
+                  "radial-gradient(#d4d4d8 1px, transparent 1px)",
+                backgroundSize: "16px 16px",
+              }}
+            />
+            <div
+              className={`relative z-10 flex items-center justify-center rounded-xl border border-neutral-200 bg-white/95 shadow-xs transition-transform duration-200 group-hover:scale-[1.03] ${
+                video.type === "Reel" ? "h-36 w-22" : "h-24 w-40"
+              }`}
+            >
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#111111] text-white">
+                  <Play size={14} className="ml-0.5" fill="currentColor" />
+                </div>
+                <span className="text-[10px] font-medium tracking-wide text-[#737373]">
+                  {video.aspectRatio || (video.type === "Reel" ? "9:16" : "16:9")}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
 
         {/* Media Type Pill */}
         <span className="absolute left-3 top-3 z-20 rounded-full border border-neutral-200 bg-white/95 px-2.5 py-0.5 text-[11px] font-medium text-[#111111]">
@@ -76,10 +96,12 @@ function VideoCard({ video, selected, onSelect }) {
           <Check size={13} strokeWidth={2.5} />
         </button>
 
-        {/* Duration Badge */}
-        <span className="absolute bottom-3 right-3 z-20 rounded-md bg-[#111111] px-2 py-0.5 text-[11px] font-medium text-white">
-          {video.duration}
-        </span>
+        {/* Duration Badge (only when Meta/backend supplies duration) */}
+        {video.duration && (
+          <span className="absolute bottom-3 right-3 z-20 rounded-md bg-[#111111] px-2 py-0.5 text-[11px] font-medium text-white">
+            {video.duration}
+          </span>
+        )}
 
         {video.migrated && (
           <span className="absolute bottom-3 left-3 z-20 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
@@ -135,10 +157,24 @@ function VideoCard({ video, selected, onSelect }) {
               <Clock size={13} />
               {video.date}
             </span>
-            <span className="flex items-center gap-1.5">
-              <Eye size={13} />
-              {video.views.toLocaleString()}
-            </span>
+
+            {video.views !== null && video.views !== undefined ? (
+              <span className="flex items-center gap-1.5">
+                <Eye size={13} />
+                {video.views.toLocaleString()}
+              </span>
+            ) : video.permalink ? (
+              <a
+                href={video.permalink}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 font-medium text-[#111111] hover:underline"
+              >
+                View
+                <ExternalLink size={12} />
+              </a>
+            ) : null}
           </div>
         </div>
       </div>

@@ -9,25 +9,46 @@ from rest_framework.exceptions import ValidationError
 from .models import (
     BulkJobStatus, BulkMigrationJob, InstagramVideo, MigrationItem, MigrationSource, UploadStatus,
 )
+from .staging import staged_file, staging_directory
 
 
-def upload_metadata(video):
-    hashtags = re.findall(r'#(\w+)', video.caption or '', flags=re.UNICODE)
+def upload_metadata(video, user_settings=None):
+    caption = video.caption or ''
+    preserve_caption = True if user_settings is None else user_settings.preserve_caption
+    auto_hashtags = True if user_settings is None else user_settings.auto_extract_hashtags
+    append_shorts = False if user_settings is None else user_settings.append_shorts_tag
+
+    hashtags = re.findall(r'#(\w+)', caption, flags=re.UNICODE) if auto_hashtags else []
     tags = list(dict.fromkeys(hashtags))
-    title = (video.title or re.sub(r'#\w+', '', video.caption or '').strip() or 'Instagram video')[:100]
-    return {'title': title, 'description': video.caption, 'tags': tags}
+    description = caption if preserve_caption else re.sub(r'#\w+', '', caption, flags=re.UNICODE).strip()
+
+    is_reel = (video.media_type or '').lower() == 'reel'
+    if append_shorts and is_reel:
+        if '#shorts' not in description.lower():
+            description = f'{description}\n\n#Shorts'.strip()
+        if not any(tag.lower() == 'shorts' for tag in tags):
+            tags.append('Shorts')
+
+    title = (video.title or re.sub(r'#\w+', '', caption, flags=re.UNICODE).strip() or 'Instagram video')[:100]
+    return {'title': title, 'description': description, 'tags': tags}
 
 
 def bulk_schedule(data):
     zone = ZoneInfo(data['timezone'])
     start = data['starts_at'].astimezone(zone)
     videos = {video.pk: video for video in InstagramVideo.objects.filter(pk__in=data['video_ids'])}
+    user_settings = getattr(data['instagram_account'].user, 'reelbridge_settings', None)
     result = []
     for index, video_id in enumerate(data['video_ids']):
         day = index // data['daily_limit']
         date = start.date() + timedelta(days=day)
         scheduled = datetime.combine(date, start.timetz().replace(tzinfo=None), tzinfo=zone)
-        result.append({'video_id': video_id, 'day': day + 1, 'scheduled_at': scheduled, **upload_metadata(videos[video_id])})
+        result.append({
+            'video_id': video_id,
+            'day': day + 1,
+            'scheduled_at': scheduled,
+            **upload_metadata(videos[video_id], user_settings=user_settings),
+        })
     return result
 
 
@@ -91,3 +112,41 @@ def retry_item(item):
     item.scheduled_at = timezone.now()
     item.save(update_fields=['status', 'progress', 'error', 'scheduled_at', 'updated_at'])
     return item
+
+
+@transaction.atomic
+def remove_pending_item(item):
+    """Delete a pending migration item and remove any staged temporary video file."""
+    job = BulkMigrationJob.objects.select_for_update().filter(pk=item.bulk_job_id).first() if item.bulk_job_id else None
+    item = MigrationItem.objects.select_for_update().get(pk=item.pk)
+    if item.status != UploadStatus.PENDING:
+        raise ValidationError({'status': 'Only pending uploads can be removed.'})
+    if item.youtube_video_id:
+        raise ValidationError({'status': 'This upload already has a YouTube video ID and cannot be removed.'})
+
+    item_id = item.pk
+    path = staged_file(item_id)
+    directory = staging_directory(item_id)
+    item.delete()
+
+    if job and job.status in (BulkJobStatus.PENDING, BulkJobStatus.RUNNING, BulkJobStatus.PAUSED):
+        remaining = job.items.all()
+        if not remaining.exists():
+            job.status = BulkJobStatus.CANCELLED
+            job.save(update_fields=['status', 'updated_at'])
+        elif not remaining.filter(status__in=[
+            UploadStatus.PENDING, UploadStatus.PROCESSING, UploadStatus.FAILED, UploadStatus.REVIEW,
+        ]).exists():
+            job.status = BulkJobStatus.COMPLETED if remaining.filter(status=UploadStatus.UPLOADED).exists() else BulkJobStatus.CANCELLED
+            job.save(update_fields=['status', 'updated_at'])
+
+    if path:
+        transaction.on_commit(lambda p=path, d=directory: _delete_staged_paths(p, d))
+
+
+def _delete_staged_paths(path, directory):
+    path.unlink(missing_ok=True)
+    try:
+        directory.rmdir()
+    except OSError:
+        pass

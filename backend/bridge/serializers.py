@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from .models import (
     AutoSyncConfig, BulkMigrationJob, ConnectedAccount, InstagramVideo,
-    MigrationItem, Platform, Privacy,
+    MigrationItem, Platform, Privacy, UploadStatus, UserSettings,
 )
 
 
@@ -90,11 +90,49 @@ class AutoSyncSerializer(AccountPairMixin, serializers.ModelSerializer):
 
 
 class BulkJobSerializer(serializers.ModelSerializer):
+    total_videos = serializers.SerializerMethodField()
+    uploaded_count = serializers.SerializerMethodField()
+    failed_count = serializers.SerializerMethodField()
+    pending_count = serializers.SerializerMethodField()
+
     class Meta:
         model = BulkMigrationJob
-        fields = ['id', 'instagram_account', 'youtube_account', 'status', 'daily_limit', 'starts_at',
-                  'timezone', 'privacy', 'created_at', 'updated_at']
+        fields = [
+            'id', 'instagram_account', 'youtube_account', 'status', 'daily_limit', 'starts_at',
+            'timezone', 'privacy', 'total_videos', 'uploaded_count', 'failed_count', 'pending_count',
+            'created_at', 'updated_at',
+        ]
         read_only_fields = fields
+
+    def get_total_videos(self, obj) -> int:
+        return obj.items.count()
+
+    def get_uploaded_count(self, obj) -> int:
+        return obj.items.filter(status=UploadStatus.UPLOADED).count()
+
+    def get_failed_count(self, obj) -> int:
+        return obj.items.filter(status__in=[UploadStatus.FAILED, UploadStatus.REVIEW]).count()
+
+    def get_pending_count(self, obj) -> int:
+        return obj.items.filter(status__in=[UploadStatus.PENDING, UploadStatus.PROCESSING]).count()
+
+
+class UserSettingsSerializer(serializers.ModelSerializer):
+    timezone = serializers.CharField(validators=[validate_timezone], required=False)
+
+    class Meta:
+        model = UserSettings
+        fields = [
+            'default_privacy', 'preserve_caption', 'auto_extract_hashtags', 'append_shorts_tag',
+            'require_rights_confirmation', 'sync_interval_minutes', 'default_sync_mode',
+            'timezone', 'notify_on_failure', 'notify_on_batch_complete', 'updated_at',
+        ]
+        read_only_fields = ['updated_at']
+
+    def validate_sync_interval_minutes(self, value):
+        if value < 1:
+            raise serializers.ValidationError('The interval must be at least one minute.')
+        return value
 
 
 class BulkRequestSerializer(AccountPairMixin, serializers.Serializer):

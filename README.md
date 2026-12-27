@@ -1,34 +1,39 @@
 # ReelBridge
 
-ReelBridge is a React frontend demo for migrating Instagram videos to YouTube. Account connections, publishing, uploads, failures, and retries are simulated locally. No videos are sent to either platform.
+ReelBridge is a React + Django REST Framework application for migrating eligible Instagram Reels and videos to YouTube Shorts, with independent **Auto Sync** and daily-limit **Bulk Migration** workflows.
 
-## Run locally
+## Local setup
 
-```sh
-npm install
-npm run dev
-```
+### Backend (Django + DRF + PostgreSQL + Celery)
+See [backend/README.md](backend/README.md) for full details.
 
-Open the address printed by Vite. Use `npm test` for the automated simulation tests, `npm run lint` for linting, and `npm run build` for a production build.
+1. Copy `backend/.env.example` to `backend/.env` and set `PGPASSWORD` and `DJANGO_SECRET_KEY`.
+2. Activate `backend/.venv`, run `py manage.py migrate` and `py manage.py createsuperuser`, and start:
+   - API: `py manage.py runserver 127.0.0.1:8000` (Swagger UI at `/api/docs/`)
+   - Worker: `celery -A config worker --pool=solo --loglevel=info`
+   - Beat: `celery -A config beat --loglevel=info`
 
-## Try the demo
+### Frontend (React + Vite)
+1. Copy `.env.example` to `.env.local` in the project root (`VITE_API_BASE_URL=http://127.0.0.1:8000/api`).
+2. Run:
+   ```sh
+   npm install
+   npm run dev
+   ```
+3. Sign in with your Django user credentials.
 
-1. Open **Connect Accounts** and connect both demo accounts.
-2. Open **Automation Setup**, enable Auto Sync, and choose immediate or scheduled uploads. The demo publishes a sample Reel every 20 seconds while enabled. Use **Publish Demo Reel** to publish one on demand.
-3. Select existing videos in **Instagram Media**, then continue to Bulk Migration. Set the daily limit, start date, time, and privacy, and start the demo job.
-4. Watch **Migration History** and the dashboard update. Pause, resume, or cancel a bulk job from Automation Setup. Retry failed items from history.
+## Checks
 
-The demo accelerates time. Poll intervals range from 2 to 10 seconds, scheduled Auto Sync uploads wait 12 seconds, and bulk days are separated by 15 seconds after the previous batch finishes. A bulk job starting on a future date waits until its selected date and time. A job starting today or earlier begins after 3 seconds. Some uploads fail on their first attempt so retries can be demonstrated.
-
-Auto Sync pauses its queued uploads when disabled. A manual retry can still run. Demo work happens while the app is open, and browser background throttling can slow it down. State is saved in the browser's local storage. Settings provides a confirmation before resetting local demo data.
+- Frontend lint: `npm run lint`
+- Frontend tests: `npm test`
+- Frontend build: `npm run build`
+- Backend tests (SQLite): see [backend/README.md](backend/README.md)
 
 ## Structure
 
-- `src/context/ReelBridgeContext.jsx` shares state and runs the demo clock.
-- `src/utils/demoSimulation.js` handles publishing, detection, queue processing, and retries.
-- `src/utils/bulkQueue.js` builds and restores bulk queue entries.
-- `src/utils/metadata.js` maps captions and builds daily schedules.
-- `src/utils/timeZone.js` converts scheduled times using the selected time zone.
-- `src/services/api.js` contains the demo service responses and placeholders for future backend endpoints.
-
-The Django service and Celery workers are in `backend/` with PostgreSQL as the default database. See the [backend setup guide](backend/README.md) for the API, Redis worker setup, and temporary video handling. Live account authorization and frontend integration remain pending. The frontend demo is intended for local interaction and testing.
+- `src/context/ReelBridgeContext.jsx` manages JWT session state and syncs data with the Django REST API.
+- `src/services/api.js` provides the Axios client with automatic JWT refresh.
+- `src/utils/apiMappers.js` maps DRF responses into frontend state.
+- `src/utils/metadata.js` maps captions, hashtags, and titles, and builds daily schedule previews.
+- `src/utils/timeZone.js` converts scheduled times using the selected IANA time zone.
+- `backend/` contains the Django API, platform adapters, and Celery tasks.

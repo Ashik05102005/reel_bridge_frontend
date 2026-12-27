@@ -204,6 +204,16 @@ export function getLocalDateInputValue(offsetDays = 0) {
 }
 
 /**
+ * Return current local time (plus optional offset in minutes) as HH:MM.
+ */
+export function getLocalTimeInputValue(offsetMinutes = 0) {
+  const date = new Date(Date.now() + offsetMinutes * 60 * 1000);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+/**
  * Compute next ISO date/time string from a date/time input.
  */
 export function computeNextSyncIso(mode, { intervalMinutes = 60, scheduleTime = "09:00" } = {}) {

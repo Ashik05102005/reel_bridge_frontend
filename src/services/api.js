@@ -1,16 +1,11 @@
 import axios from "axios";
 
 /**
- * Centralized Axios API client prepared for the
+ * Centralized Axios API client for the
  * Django REST Framework + PostgreSQL + Celery + Redis backend.
- *
- * When VITE_API_BASE_URL is not configured, ReelBridge runs in Demo Mode
- * and service methods return resolved placeholder payloads instead of
- * performing real Instagram/YouTube API calls or unauthorized scraping.
  */
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api";
-export const IS_DEMO_MODE = !import.meta.env.VITE_API_BASE_URL;
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api";
 
 export const ACCESS_TOKEN_KEY = "reelbridge_access_token";
 export const REFRESH_TOKEN_KEY = "reelbridge_refresh_token";
@@ -45,7 +40,7 @@ export const apiClient = axios.create({
   },
 });
 
-// Attach JWT bearer token when backend authentication is enabled
+// Attach JWT bearer token to outgoing requests
 apiClient.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem(ACCESS_TOKEN_KEY);
@@ -67,7 +62,6 @@ apiClient.interceptors.response.use(
     const isAuthRoute = originalRequest?.url?.includes("/auth/token/");
 
     if (
-      !IS_DEMO_MODE &&
       error?.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
@@ -113,30 +107,18 @@ apiClient.interceptors.response.use(
   }
 );
 
-const demoResponse = (data, delayMs = 200) =>
-  new Promise((resolve) => {
-    setTimeout(() => resolve({ data, demo: true }), delayMs);
-  });
-
 /**
  * Authentication endpoints (djangorestframework-simplejwt).
  * DRF routes: /api/auth/token/, /api/auth/token/refresh/, /api/auth/me/
  */
 export const authApi = {
   login: (username, password) =>
-    IS_DEMO_MODE
-      ? demoResponse({ access: null, refresh: null, demo: true })
-      : apiClient.post("/auth/token/", { username, password }),
+    apiClient.post("/auth/token/", { username, password }),
 
   refresh: (refresh) =>
-    IS_DEMO_MODE
-      ? demoResponse({ access: null, demo: true })
-      : apiClient.post("/auth/token/refresh/", { refresh }),
+    apiClient.post("/auth/token/refresh/", { refresh }),
 
-  me: () =>
-    IS_DEMO_MODE
-      ? demoResponse({ username: "demo", email: "admin@reelbridge.app" }, 100)
-      : apiClient.get("/auth/me/"),
+  me: () => apiClient.get("/auth/me/"),
 };
 
 /**
@@ -144,10 +126,7 @@ export const authApi = {
  * DRF route: /api/dashboard/
  */
 export const dashboardApi = {
-  getSummary: () =>
-    IS_DEMO_MODE
-      ? demoResponse({ mode: "demo" }, 100)
-      : apiClient.get("/dashboard/"),
+  getSummary: () => apiClient.get("/dashboard/"),
 };
 
 /**
@@ -155,20 +134,13 @@ export const dashboardApi = {
  * DRF routes: /api/accounts/*
  */
 export const accountsApi = {
-  getStatus: () =>
-    IS_DEMO_MODE
-      ? demoResponse({ mode: "demo" }, 100)
-      : apiClient.get("/accounts/status/"),
+  getStatus: () => apiClient.get("/accounts/status/"),
 
   getAuthorizationUrl: (platform) =>
-    IS_DEMO_MODE
-      ? demoResponse({ url: null, platform, message: "Demo mode: official OAuth redirect requires backend." })
-      : apiClient.get(`/accounts/${platform}/oauth-url/`),
+    apiClient.get(`/accounts/${platform}/oauth-url/`),
 
   disconnect: (platform) =>
-    IS_DEMO_MODE
-      ? demoResponse({ platform, connected: false })
-      : apiClient.post(`/accounts/${platform}/disconnect/`),
+    apiClient.post(`/accounts/${platform}/disconnect/`),
 };
 
 /**
@@ -178,14 +150,10 @@ export const accountsApi = {
  */
 export const mediaApi = {
   listInstagramMedia: (params = {}) =>
-    IS_DEMO_MODE
-      ? demoResponse({ results: [], params })
-      : apiClient.get("/instagram/media/", { params }),
+    apiClient.get("/instagram/media/", { params }),
 
   syncInstagramMedia: (accountId) =>
-    IS_DEMO_MODE
-      ? demoResponse({ synced: true, message: "Demo refresh completed." }, 400)
-      : apiClient.post("/instagram/media/sync/", accountId ? { account: accountId } : {}),
+    apiClient.post("/instagram/media/sync/", accountId ? { account: accountId } : {}),
 };
 
 /**
@@ -193,30 +161,18 @@ export const mediaApi = {
  * DRF routes: /api/automation/auto-sync/*
  */
 export const autoSyncApi = {
-  getConfig: () =>
-    IS_DEMO_MODE
-      ? demoResponse({ mode: "demo" }, 100)
-      : apiClient.get("/automation/auto-sync/"),
+  getConfig: () => apiClient.get("/automation/auto-sync/"),
 
   createConfig: (payload) =>
-    IS_DEMO_MODE
-      ? demoResponse(payload)
-      : apiClient.post("/automation/auto-sync/", payload),
+    apiClient.post("/automation/auto-sync/", payload),
 
   updateConfig: (configId, payload) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: configId, ...payload })
-      : apiClient.patch(`/automation/auto-sync/${configId}/`, payload),
+    apiClient.patch(`/automation/auto-sync/${configId}/`, payload),
 
   setEnabled: (configId, enabled) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: configId, enabled })
-      : apiClient.post(`/automation/auto-sync/${configId}/toggle/`, { enabled }),
+    apiClient.post(`/automation/auto-sync/${configId}/toggle/`, { enabled }),
 
-  triggerNow: () =>
-    IS_DEMO_MODE
-      ? demoResponse({ queued: true, message: "Demo sync queued." }, 350)
-      : apiClient.post("/automation/auto-sync/run/"),
+  triggerNow: () => apiClient.post("/automation/auto-sync/run/"),
 };
 
 /**
@@ -224,35 +180,22 @@ export const autoSyncApi = {
  * DRF routes: /api/automation/bulk-migrations/*
  */
 export const bulkMigrationApi = {
-  getActive: () =>
-    IS_DEMO_MODE
-      ? demoResponse({ mode: "demo" }, 100)
-      : apiClient.get("/automation/bulk-migrations/active/"),
+  getActive: () => apiClient.get("/automation/bulk-migrations/active/"),
 
   previewSchedule: (payload) =>
-    IS_DEMO_MODE
-      ? demoResponse(payload)
-      : apiClient.post("/automation/bulk-migrations/preview/", payload),
+    apiClient.post("/automation/bulk-migrations/preview/", payload),
 
   createJob: (payload) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: `demo-${Date.now()}`, ...payload }, 350)
-      : apiClient.post("/automation/bulk-migrations/", payload),
+    apiClient.post("/automation/bulk-migrations/", payload),
 
   pauseJob: (jobId) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: jobId, status: "paused" })
-      : apiClient.post(`/automation/bulk-migrations/${jobId}/pause/`),
+    apiClient.post(`/automation/bulk-migrations/${jobId}/pause/`),
 
   resumeJob: (jobId) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: jobId, status: "running" })
-      : apiClient.post(`/automation/bulk-migrations/${jobId}/resume/`),
+    apiClient.post(`/automation/bulk-migrations/${jobId}/resume/`),
 
   cancelJob: (jobId) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: jobId, status: "cancelled" })
-      : apiClient.post(`/automation/bulk-migrations/${jobId}/cancel/`),
+    apiClient.post(`/automation/bulk-migrations/${jobId}/cancel/`),
 };
 
 /**
@@ -260,21 +203,28 @@ export const bulkMigrationApi = {
  * DRF routes: /api/migrations/*
  */
 export const historyApi = {
-  list: (params = {}) =>
-    IS_DEMO_MODE
-      ? demoResponse({ results: [], params })
-      : apiClient.get("/migrations/history/", { params }),
+  list: (params = {}) => apiClient.get("/migrations/history/", { params }),
 
-  retry: (itemId) =>
-    IS_DEMO_MODE
-      ? demoResponse({ id: itemId, status: "pending" })
-      : apiClient.post(`/migrations/${itemId}/retry/`),
+  retry: (itemId) => apiClient.post(`/migrations/${itemId}/retry/`),
+
+  remove: (itemId) => apiClient.delete(`/migrations/${itemId}/`),
+
+  uploadVideo: (itemId, file) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiClient.post(`/migrations/${itemId}/upload-video/`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+      timeout: 120000,
+    });
+  },
 };
 
 /**
- * User & default upload preferences (stored locally until a backend endpoint is added).
+ * User upload & automation preferences.
+ * DRF route: /api/settings/
  */
 export const settingsApi = {
-  get: () => demoResponse({ mode: "local" }, 50),
-  update: (payload) => demoResponse(payload, 50),
+  get: () => apiClient.get("/settings/"),
+
+  update: (payload) => apiClient.patch("/settings/", payload),
 };

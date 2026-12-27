@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  FastForward,
   Hash,
   Layers,
   Pause,
@@ -22,11 +21,11 @@ import {
 import StatusBadge from "../components/StatusBadge";
 import ToggleSwitch from "../components/ToggleSwitch";
 import { useReelBridge } from "../hooks/useReelBridge";
-import { demoPollMs } from "../utils/demoSimulation";
 import {
   formatDateTime,
   generateMigrationSchedule,
   getLocalDateInputValue,
+  getLocalTimeInputValue,
   mapInstagramToYouTube,
 } from "../utils/metadata";
 
@@ -44,17 +43,14 @@ function StartMigration() {
     toggleAutoSync,
     updateAutoSync,
     runAutoSyncNow,
-    simulatePublish,
     isRunningSync,
     bulkMigration,
     startBulkMigration,
     pauseBulkMigration,
     resumeBulkMigration,
     cancelBulkMigration,
-    advanceBulkMigrationDemoDay,
     resetBulkMigration,
     settings,
-    demoMode,
   } = useReelBridge();
 
   const activeTab = searchParams.get("tab") === "bulk" ? "bulk" : "autosync";
@@ -63,19 +59,23 @@ function StartMigration() {
     setSearchParams({ tab });
   };
 
+  // Use the user's configured non-UTC timezone, or default to browser local timezone
+  const browserTimeZone =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const effectiveTimeZone =
+    settings.timezone && settings.timezone !== "UTC"
+      ? settings.timezone
+      : browserTimeZone;
+
   // Bulk migration local form controls
+  const [startMode, setStartMode] = useState("now"); // "now" | "scheduled"
   const [dailyLimit, setDailyLimit] = useState(bulkMigration.dailyLimit || 10);
-  const [startDate, setStartDate] = useState(
-    bulkMigration.startDate || getLocalDateInputValue(0)
-  );
-  const [uploadTime, setUploadTime] = useState(
-    bulkMigration.uploadTime || "10:00"
-  );
+  const [startDate, setStartDate] = useState(() => getLocalDateInputValue(0));
+  const [uploadTime, setUploadTime] = useState(() => getLocalTimeInputValue(5));
   const [privacy, setPrivacy] = useState(
     bulkMigration.privacy || settings.defaultPrivacy || "unlisted"
   );
   const [confirmedRights, setConfirmedRights] = useState(false);
-  const [demoScaleMode, setDemoScaleMode] = useState(false);
   const [showAllDays, setShowAllDays] = useState(false);
   const [expandedDay, setExpandedDay] = useState(1);
 
@@ -87,30 +87,20 @@ function StartMigration() {
     [videos, selectedVideoIds]
   );
 
-  // Build synthetic 100-video dataset if user toggles scale preview
-  const effectiveVideos = useMemo(() => {
-    if (!demoScaleMode) return selectedVideos;
-    return Array.from({ length: 100 }, (_, i) => {
-      const template = videos[i % videos.length];
-      return {
-        ...template,
-        id: `sim-${i + 1}`,
-        title: template.title
-          ? `${template.title} #${i + 1}`
-          : `Instagram Reel #${i + 1}`,
-      };
-    });
-  }, [demoScaleMode, selectedVideos, videos]);
+  const effectiveStartDate =
+    startMode === "now" ? getLocalDateInputValue(0) : startDate;
+  const effectiveUploadTime =
+    startMode === "now" ? getLocalTimeInputValue(0) : uploadTime;
 
   const schedulePreview = useMemo(
     () =>
-      generateMigrationSchedule(effectiveVideos, {
+      generateMigrationSchedule(selectedVideos, {
         dailyLimit,
-        startDate,
-        uploadTime,
+        startDate: effectiveStartDate,
+        uploadTime: effectiveUploadTime,
         privacy,
       }),
-    [effectiveVideos, dailyLimit, startDate, uploadTime, privacy]
+    [selectedVideos, dailyLimit, effectiveStartDate, effectiveUploadTime, privacy]
   );
 
   const activeJobSchedule = bulkMigration.schedule;
@@ -123,15 +113,16 @@ function StartMigration() {
 
   const handleStartBulk = async (e) => {
     e.preventDefault();
-    if (!confirmedRights || effectiveVideos.length === 0) return;
+    if (!confirmedRights || selectedVideos.length === 0) return;
 
     const started = await startBulkMigration({
-      videosToMigrate: effectiveVideos,
+      videosToMigrate: selectedVideos,
       dailyLimit: Math.max(1, Number(dailyLimit) || 1),
-      startDate,
-      uploadTime,
+      startDate: effectiveStartDate,
+      uploadTime: effectiveUploadTime,
       privacy,
-      demoScaleMode,
+      startMode,
+      timezone: effectiveTimeZone,
     });
     if (started) setConfirmedRights(false);
   };
@@ -152,9 +143,6 @@ function StartMigration() {
             <h1 className="text-2xl font-bold tracking-tight text-[#111111]">
               Automation Setup
             </h1>
-            {demoMode && (
-              <StatusBadge status="demo" label="Demo Mode · Celery Ready" />
-            )}
           </div>
           <p className="mt-1.5 text-sm text-[#737373]">
             Configure Auto Sync for new Reels and Bulk Migration for existing
@@ -273,9 +261,9 @@ function StartMigration() {
                     />
                   </div>
                   <p className="mt-1 text-sm text-[#737373]">
-                    Demo mode publishes a sample Reel every 20 seconds while
-                    enabled and checks every {demoPollMs(autoSync.intervalMinutes) / 1000} seconds. Queued
-                    uploads pause when Auto Sync is disabled.
+                    Monitors your connected Instagram account via official APIs
+                    every {autoSync.intervalMinutes} minutes and queues eligible
+                    new Reels automatically.
                   </p>
                 </div>
               </div>
@@ -304,7 +292,7 @@ function StartMigration() {
               </div>
               <div className="rounded-xl border border-neutral-100 bg-[#FAFAFA] p-4">
                 <p className="text-[11px] font-medium text-[#737373]">
-                  Next Demo Check
+                  Next Sync
                 </p>
                 <p className="mt-1.5 text-sm font-semibold text-[#111111]">
                   {autoSync.enabled
@@ -427,12 +415,25 @@ function StartMigration() {
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="sync-time"
-                      className="mb-1.5 block text-xs font-medium text-[#737373]"
-                    >
-                      Preferred Time
-                    </label>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="sync-time"
+                        className="block text-xs font-medium text-[#737373]"
+                      >
+                        Preferred Time
+                      </label>
+                      {autoSync.mode === "scheduled" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAutoSync({ scheduleTime: getLocalTimeInputValue(0) })
+                          }
+                          className="text-[11px] font-medium text-[#111111] hover:underline"
+                        >
+                          Right now
+                        </button>
+                      )}
+                    </div>
                     <input
                       id="sync-time"
                       type="time"
@@ -443,6 +444,9 @@ function StartMigration() {
                       }
                       className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-[#111111] outline-none focus:border-[#111111] disabled:bg-neutral-50 disabled:text-neutral-400"
                     />
+                    <p className="mt-1 text-[11px] text-[#737373]">
+                      Time zone: {effectiveTimeZone}
+                    </p>
                   </div>
 
                   <div>
@@ -475,7 +479,6 @@ function StartMigration() {
                   Original Instagram caption becomes the YouTube description,
                   hashtags are extracted as YouTube tags, and titles are derived
                   automatically when no separate title exists.
-                  Scheduled uploads wait 12 seconds in this accelerated demo.
                   Preferred times use {settings.timezone}.
                 </div>
 
@@ -492,15 +495,7 @@ function StartMigration() {
                     />
                     {isRunningSync
                       ? "Checking..."
-                      : "Run Sync Check Now (Demo)"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={simulatePublish}
-                    disabled={!accounts.instagram.connected}
-                    className="rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm font-medium text-[#111111] hover:bg-neutral-50 disabled:opacity-50"
-                  >
-                    Publish Demo Reel
+                      : "Run Sync Check Now"}
                   </button>
                   <button
                     type="button"
@@ -525,19 +520,25 @@ function StartMigration() {
               </div>
 
               <div className="mt-5 flex-1 divide-y divide-neutral-100">
-                {autoSync.activity.slice(0, 6).map((item) => (
-                  <div key={item.id} className="py-3.5 first:pt-0 last:pb-0">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="text-xs leading-5 text-[#111111]">
-                        {item.message}
+                {autoSync.activity.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-[#737373]">
+                    No synchronization events yet.
+                  </p>
+                ) : (
+                  autoSync.activity.slice(0, 6).map((item) => (
+                    <div key={item.id} className="py-3.5 first:pt-0 last:pb-0">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-xs leading-5 text-[#111111]">
+                          {item.message}
+                        </p>
+                        <StatusBadge status={item.status} showDot={false} />
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#737373]">
+                        {formatDateTime(item.timestamp)}
                       </p>
-                      <StatusBadge status={item.status} showDot={false} />
                     </div>
-                    <p className="mt-1 text-[11px] text-[#737373]">
-                      {formatDateTime(item.timestamp)}
-                    </p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </section>
           </div>
@@ -571,34 +572,24 @@ function StartMigration() {
                       {activeJobSchedule.uploadTime}
                     </p>
                     <p className="mt-1 text-xs text-[#737373]">
-                      Demo batches advance automatically after each completed day,
-                      with 15 seconds between batches. Times use {settings.timezone}.
-                      Failed uploads can be retried in Migration History.
+                      Scheduled batches run via Celery workers according to your
+                      daily limit. Times use {settings.timezone}. Failed uploads
+                      can be retried in Migration History.
                     </p>
                   </div>
                 </div>
 
-                {/* Pause / Resume / Cancel / Simulate controls */}
+                {/* Pause / Resume / Cancel controls */}
                 <div className="flex flex-wrap items-center gap-2">
                   {bulkMigration.status === "running" && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={advanceBulkMigrationDemoDay}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111111] hover:bg-neutral-50"
-                      >
-                        <FastForward size={14} />
-                        Run Current Batch
-                      </button>
-                      <button
-                        type="button"
-                        onClick={pauseBulkMigration}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111111] hover:bg-neutral-50"
-                      >
-                        <Pause size={14} />
-                        Pause
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={pauseBulkMigration}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111111] hover:bg-neutral-50"
+                    >
+                      <Pause size={14} />
+                      Pause
+                    </button>
                   )}
                   {bulkMigration.status === "paused" && (
                     <button
@@ -636,7 +627,7 @@ function StartMigration() {
 
               <div className="mt-5">
                 <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="text-[#737373]">Progress (Demo Simulation)</span>
+                  <span className="text-[#737373]">Progress</span>
                   <span className="font-semibold text-[#111111]">
                     {bulkMigration.uploadedCount} /{" "}
                     {activeJobSchedule.totalVideos} uploaded ({bulkProgressPct}%)
@@ -668,21 +659,7 @@ function StartMigration() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDemoScaleMode((prev) => !prev)}
-                    className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
-                      demoScaleMode
-                        ? "border-[#111111] bg-[#111111] text-white"
-                        : "border-neutral-200 bg-[#FAFAFA] text-[#111111] hover:bg-neutral-100"
-                    }`}
-                  >
-                    {demoScaleMode
-                      ? "Showing 100-video Demo"
-                      : "Preview 100-video Schedule"}
-                  </button>
-
-                  {!demoScaleMode && selectedVideos.length === 0 && (
+                  {selectedVideos.length === 0 && videos.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
@@ -703,15 +680,15 @@ function StartMigration() {
                 </div>
               </div>
 
-              {effectiveVideos.length === 0 ? (
+              {selectedVideos.length === 0 ? (
                 <div className="mt-6 rounded-xl border border-dashed border-neutral-300 bg-[#FAFAFA] p-10 text-center">
                   <Video size={26} className="mx-auto text-neutral-400" />
                   <h4 className="mt-3 text-sm font-semibold text-[#111111]">
                     No Instagram videos selected yet
                   </h4>
                   <p className="mt-1 text-xs text-[#737373]">
-                    Select Reels from Instagram Media, select all sample videos,
-                    or toggle the 100-video demo schedule preview above.
+                    Select Reels from Instagram Media to generate your daily
+                    migration schedule.
                   </p>
                   <div className="mt-5 flex flex-wrap justify-center gap-2.5">
                     <Link
@@ -720,33 +697,7 @@ function StartMigration() {
                     >
                       Browse Instagram Media
                     </Link>
-                    <button
-                      type="button"
-                      onClick={() => setDemoScaleMode(true)}
-                      className="rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-xs font-medium text-[#111111] hover:bg-neutral-50"
-                    >
-                      Preview 100-Video Plan
-                    </button>
                   </div>
-                </div>
-              ) : demoScaleMode ? (
-                <div className="mt-5 flex items-center justify-between rounded-xl border border-neutral-200 bg-[#FAFAFA] p-4 text-xs">
-                  <div>
-                    <p className="font-semibold text-[#111111]">
-                      100-video scale preview active (Demo Mode)
-                    </p>
-                    <p className="mt-0.5 text-[#737373]">
-                      Using sample Reels repeated to demonstrate daily-limit
-                      scheduling (e.g., 100 videos ÷ 10/day = 10 days).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDemoScaleMode(false)}
-                    className="shrink-0 font-medium text-[#111111] hover:underline"
-                  >
-                    Use real selection ({selectedVideos.length})
-                  </button>
                 </div>
               ) : (
                 <div className="mt-5 max-h-[380px] space-y-3 overflow-y-auto pr-1">
@@ -840,6 +791,60 @@ function StartMigration() {
                 API quota limits and build a steady posting cadence.
               </p>
 
+              {/* When to start */}
+              <div className="mt-6">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#737373]">
+                  Start Timing
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[
+                    {
+                      value: "now",
+                      title: "Migrate Now",
+                      desc: "Start uploading immediately (Celery picks up Day 1 within ~15 seconds).",
+                    },
+                    {
+                      value: "scheduled",
+                      title: "Migrate at Selected Time",
+                      desc: `Choose your exact start date and upload time (${effectiveTimeZone}).`,
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => {
+                        setStartMode(opt.value);
+                        if (opt.value === "scheduled") {
+                          setStartDate(getLocalDateInputValue(0));
+                          setUploadTime(getLocalTimeInputValue(5));
+                        }
+                      }}
+                      className={`rounded-xl border p-4 text-left transition-colors ${
+                        startMode === opt.value
+                          ? "border-[#111111] bg-[#FAFAFA]"
+                          : "border-neutral-200 bg-white hover:border-neutral-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold text-[#111111]">
+                          {opt.title}
+                        </span>
+                        <span
+                          className={`h-3.5 w-3.5 rounded-full border ${
+                            startMode === opt.value
+                              ? "border-[4px] border-[#111111] bg-white"
+                              : "border-neutral-300"
+                          }`}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs leading-5 text-[#737373]">
+                        {opt.desc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label
@@ -887,26 +892,47 @@ function StartMigration() {
                   <input
                     id="start-date"
                     type="date"
-                    value={startDate}
+                    disabled={startMode === "now"}
+                    value={effectiveStartDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-[#111111] outline-none focus:border-[#111111]"
+                    className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-[#111111] outline-none focus:border-[#111111] disabled:bg-neutral-50 disabled:text-neutral-400"
                   />
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="upload-time"
-                    className="mb-1.5 block text-xs font-medium text-[#737373]"
-                  >
-                    Preferred Upload Time
-                  </label>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="upload-time"
+                      className="block text-xs font-medium text-[#737373]"
+                    >
+                      Preferred Upload Time
+                    </label>
+                    {startMode === "scheduled" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartDate(getLocalDateInputValue(0));
+                          setUploadTime(getLocalTimeInputValue(0));
+                        }}
+                        className="text-[11px] font-medium text-[#111111] hover:underline"
+                      >
+                        Right now
+                      </button>
+                    )}
+                  </div>
                   <input
                     id="upload-time"
                     type="time"
-                    value={uploadTime}
+                    disabled={startMode === "now"}
+                    value={effectiveUploadTime}
                     onChange={(e) => setUploadTime(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-[#111111] outline-none focus:border-[#111111]"
+                    className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-[#111111] outline-none focus:border-[#111111] disabled:bg-neutral-50 disabled:text-neutral-400"
                   />
+                  <p className="mt-1 text-[11px] text-[#737373]">
+                    {startMode === "now"
+                      ? `Starts right now (${effectiveTimeZone})`
+                      : `Time zone: ${effectiveTimeZone}`}
+                  </p>
                 </div>
 
                 <div>
@@ -1072,10 +1098,7 @@ function StartMigration() {
                 />
                 <span className="text-sm text-[#737373]">
                   I confirm that I own or have permission to upload these
-                  Instagram videos to YouTube. I understand this frontend runs
-                  in <strong className="font-medium text-[#111111]">Demo Mode</strong>{" "}
-                  and no real YouTube uploads will occur until the Django REST
-                  Framework backend is connected.
+                  Instagram videos to YouTube.
                 </span>
               </label>
 
@@ -1087,11 +1110,11 @@ function StartMigration() {
 
                 <button
                   type="submit"
-                  disabled={!confirmedRights || effectiveVideos.length === 0 || isJobActive || !bothConnected}
+                  disabled={!confirmedRights || selectedVideos.length === 0 || isJobActive || !bothConnected}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#111111] px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <UploadCloud size={17} />
-                  Start Bulk Migration (Demo)
+                  Start Bulk Migration
                 </button>
               </div>
             </section>

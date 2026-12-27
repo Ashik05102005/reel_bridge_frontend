@@ -6,6 +6,8 @@ import {
   mapAutoSyncFromApi,
   mapBulkJobFromApi,
   mapHistoryItemFromApi,
+  mapSettingsFromApi,
+  mapSettingsToApi,
   mapVideoFromApi,
 } from "../src/utils/apiMappers.js";
 
@@ -33,6 +35,8 @@ test("maps connected accounts by platform preferring active records", () => {
 
 test("maps video duration, type, and migrated flag", () => {
   assert.equal(formatDurationSeconds(85), "01:25");
+  assert.equal(formatDurationSeconds(null), "");
+  assert.equal(formatDurationSeconds(0), "");
   const mapped = mapVideoFromApi(
     {
       id: "vid-1",
@@ -51,6 +55,7 @@ test("maps video duration, type, and migrated flag", () => {
   assert.equal(mapped.duration, "00:42");
   assert.equal(mapped.date, "2026-12-20");
   assert.equal(mapped.aspectRatio, "9:16");
+  assert.equal(mapped.views, null);
   assert.equal(mapped.migrated, true);
 });
 
@@ -80,6 +85,11 @@ test("maps auto sync, bulk job, and history items accurately", () => {
       youtube_account: "yt-1",
       status: "pending",
       daily_limit: 5,
+      total_videos: 12,
+      uploaded_count: 5,
+      failed_count: 1,
+      pending_count: 6,
+      timezone: "Asia/Kolkata",
       starts_at: "2026-12-25T10:15:00Z",
       privacy: "public",
     },
@@ -87,13 +97,24 @@ test("maps auto sync, bulk job, and history items accurately", () => {
   );
   assert.equal(job.status, "scheduled");
   assert.equal(job.startDate, "2026-12-25");
-  assert.equal(job.uploadTime, "10:15");
+  assert.equal(job.uploadTime, "15:45");
+  assert.equal(job.uploadedCount, 5);
+  assert.equal(job.schedule.totalVideos, 12);
+  assert.equal(job.schedule.totalDays, 3);
+  assert.equal(job.currentDay, 2);
+
+  const settingsPayload = mapSettingsToApi({ defaultPrivacy: "public", appendShortsTag: false, timezone: "Asia/Kolkata" });
+  assert.deepEqual(settingsPayload, { default_privacy: "public", append_shorts_tag: false, timezone: "Asia/Kolkata" });
+  const mappedSettings = mapSettingsFromApi(settingsPayload, { defaultPrivacy: "unlisted", appendShortsTag: true, timezone: "UTC" });
+  assert.equal(mappedSettings.defaultPrivacy, "public");
+  assert.equal(mappedSettings.appendShortsTag, false);
+  assert.equal(mappedSettings.timezone, "Asia/Kolkata");
 
   const history = mapHistoryItemFromApi(
     {
       id: "item-1",
       video: "vid-1",
-      source: "auto",
+      source: "auto_sync",
       status: "review",
       title: "Sample",
       description: "Caption",

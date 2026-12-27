@@ -56,7 +56,6 @@ function Dashboard() {
     history,
     metrics,
     toggleAutoSync,
-    demoMode,
   } = useReelBridge();
 
   const activeAutomationLabel =
@@ -91,9 +90,7 @@ function Dashboard() {
           <div className="lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-[#FAFAFA] px-3 py-1 text-xs font-medium text-[#737373]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#111111]" />
-              {demoMode
-                ? "Frontend Preview · DRF + Celery Ready"
-                : "Official API Integration"}
+              Official API Integration
             </div>
 
             <h1 className="mt-6 text-4xl font-bold leading-[1.06] tracking-tight text-[#111111] sm:text-5xl xl:text-[56px]">
@@ -200,11 +197,6 @@ function Dashboard() {
           <h2 className="text-sm font-semibold uppercase tracking-wider text-[#737373]">
             Migration Overview
           </h2>
-          {demoMode && (
-            <span className="text-xs text-[#737373]">
-              Simulated metrics (Demo Mode)
-            </span>
-          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -425,37 +417,43 @@ function Dashboard() {
         </div>
 
         <div className="divide-y divide-neutral-100">
-          {history.slice(0, 5).map((item) => (
-            <div
-              key={item.id}
-              className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate text-sm font-medium text-[#111111]">
-                    {item.title}
-                  </p>
-                  <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">
-                    {item.source}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#737373]">
-                  {item.type} · {item.duration} · Privacy:{" "}
-                  <span className="capitalize">{item.privacy}</span> ·{" "}
-                  {formatDateTime(item.timestamp)}
-                </p>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-3">
-                {item.status === "processing" && (
-                  <span className="text-xs font-medium text-[#737373]">
-                    {item.progress}%
-                  </span>
-                )}
-                <StatusBadge status={item.status} />
-              </div>
+          {history.length === 0 ? (
+            <div className="px-6 py-10 text-center text-sm text-[#737373]">
+              No migration activity yet. Connect your accounts to get started.
             </div>
-          ))}
+          ) : (
+            history.slice(0, 5).map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-sm font-medium text-[#111111]">
+                      {item.title}
+                    </p>
+                    <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">
+                      {item.source}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#737373]">
+                    {item.type} · {item.duration} · Privacy:{" "}
+                    <span className="capitalize">{item.privacy}</span> ·{" "}
+                    {formatDateTime(item.timestamp)}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-3">
+                  {item.status === "processing" && (
+                    <span className="text-xs font-medium text-[#737373]">
+                      {item.progress}%
+                    </span>
+                  )}
+                  <StatusBadge status={item.status} />
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </section>
     </div>

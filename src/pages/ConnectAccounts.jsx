@@ -1,6 +1,10 @@
+import { useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
+  AlertCircle,
   Camera,
   Check,
+  CheckCircle2,
   ExternalLink,
   PlayCircle,
   Plug,
@@ -12,8 +16,20 @@ import { useReelBridge } from "../hooks/useReelBridge";
 import { formatDateTime } from "../utils/metadata";
 
 function ConnectAccounts() {
-  const { accounts, connectAccount, disconnectAccount, demoMode } =
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { accounts, connectAccount, disconnectAccount, syncFromBackend } =
     useReelBridge();
+
+  const connectedParam = searchParams.get("connected");
+  const errorParam = searchParams.get("error");
+
+  useEffect(() => {
+    if (!connectedParam) return undefined;
+    const timer = setTimeout(() => {
+      syncFromBackend();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [connectedParam, syncFromBackend]);
 
   const { instagram, youtube } = accounts;
 
@@ -30,15 +46,39 @@ function ConnectAccounts() {
             platform authorization.
           </p>
         </div>
-
-        {demoMode && (
-          <StatusBadge
-            status="demo"
-            label="Demo Mode · Simulated OAuth"
-            className="self-start sm:self-auto"
-          />
-        )}
       </div>
+
+      {/* OAuth redirect feedback */}
+      {connectedParam && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-sm text-emerald-800">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 size={17} className="shrink-0" />
+            <span className="capitalize">{connectedParam}</span> account connected successfully.
+          </span>
+          <button
+            type="button"
+            onClick={() => setSearchParams({})}
+            className="text-xs font-medium underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {errorParam && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-3.5 text-sm text-red-700">
+          <span className="flex items-center gap-2">
+            <AlertCircle size={17} className="shrink-0" />
+            {errorParam}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSearchParams({})}
+            className="text-xs font-medium underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Security & API Eligibility Banner */}
       <div className="flex items-start gap-3.5 rounded-2xl border border-neutral-200 bg-white p-5">
@@ -53,9 +93,7 @@ function ConnectAccounts() {
             ReelBridge uses the official Instagram Graph API (eligible
             Creator/Business professional accounts) and Google YouTube Data API
             v3 OAuth. Arbitrary profile scraping is never used, and account
-            passwords are never collected. In this frontend preview, connect
-            actions simulate OAuth state locally until the Django REST Framework
-            backend is linked.
+            passwords are never collected.
           </p>
         </div>
       </div>
@@ -128,7 +166,7 @@ function ConnectAccounts() {
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm font-medium text-[#111111] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
               >
                 <Unplug size={16} />
-                Disconnect (Demo)
+                Disconnect
               </button>
             ) : (
               <button
@@ -137,7 +175,7 @@ function ConnectAccounts() {
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
               >
                 <Plug size={16} />
-                Connect Instagram (Demo)
+                Connect Instagram
               </button>
             )}
           </div>
@@ -207,7 +245,7 @@ function ConnectAccounts() {
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm font-medium text-[#111111] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
               >
                 <Unplug size={16} />
-                Disconnect (Demo)
+                Disconnect
               </button>
             ) : (
               <button
@@ -216,7 +254,7 @@ function ConnectAccounts() {
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
               >
                 <Plug size={16} />
-                Connect YouTube (Demo)
+                Connect YouTube
               </button>
             )}
           </div>
